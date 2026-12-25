@@ -12,6 +12,7 @@ description = "Audio filters for 64-bit Arm that do 1, 4 or 8 voices in one call
 repository = "https://github.com/fxd0h/dspr"
 keywords = ["audio", "dsp", "filter", "neon", "biquad"]
 categories = ["multimedia::audio"]
+exclude = ["docs/assets"]
 documentation = "https://docs.rs/dspr"
 
 [package.metadata.docs.rs]

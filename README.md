@@ -1,3 +1,5 @@
+![dspr: eight noisy sound waves pass through one filter together and come out smooth](https://raw.githubusercontent.com/fxd0h/dspr/main/docs/assets/banner.webp)
+
 # dspr
 
 [![crates.io](https://img.shields.io/crates/v/dspr)](https://crates.io/crates/dspr)
