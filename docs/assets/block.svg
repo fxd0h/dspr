@@ -1,0 +1,57 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only
+     Copyright (C) 2026 fxd0h <weimaraner@gmail.com> -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" width="1200" height="620" role="img" aria-labelledby="t d" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <title id="t">How a block goes through</title>
+  <desc id="d">Frames with one sample of each voice enter process or process_plain. Settings and memory belong to each voice. Both forms leave the same bits, and the memory waits for the next block.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0b101b"/><stop offset="100%" stop-color="#111827"/></linearGradient>
+    <marker id="a0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#dbe4f0"/></marker>
+  </defs>
+  <rect width="1200" height="620" rx="16" fill="url(#bg)"/>
+  <rect x="1" y="1" width="1198" height="618" rx="15" fill="none" stroke="#1e293b" stroke-width="2"/>
+  <text x="44" y="54" fill="#f8fafc" font-size="26" font-weight="700">How a block goes through</text>
+  <text x="44" y="84" fill="#a9b6c9" font-size="17">Drawn for four voices. A block has any length, and the sound may be cut anywhere.</text>
+  <text x="44" y="146" fill="#f8fafc" font-size="19" font-weight="700">Block</text>
+  <text x="44" y="170" fill="#a9b6c9" font-size="16">frames in a row</text>
+  <path d="M 44 213.3 L 48 226.7 L 52 225.5 L 56 216.6 L 60 220.9 L 64 219.9 L 68 223.2 L 72 225.2 L 76 212.0 L 80 210.0 L 84 223.7 L 88 215.4 L 92 220.3 L 96 205.5 L 100 212.3 L 104 216.2 L 108 206.3 L 112 218.2 L 116 216.5 L 120 200.1 L 124 199.4 L 128 208.2 L 132 215.0 L 136 204.9 L 140 202.0 L 144 205.9 L 148 199.2 L 152 203.2 L 156 207.8 L 160 209.7 L 164 205.9 L 168 206.9 L 172 207.8 L 176 213.3 L 180 211.3 L 184 207.6 L 188 223.3 L 192 219.2 L 196 221.6 L 200 214.1 L 204 229.2 L 208 227.2 L 212 214.1 L 216 218.0 L 220 224.9 L 224 224.4 L 228 228.0 L 232 218.1 L 236 224.7 L 240 220.9 L 244 213.3 L 248 217.4" fill="none" stroke="#e76624" stroke-width="2" stroke-linejoin="round"/>
+  <text x="262" y="220" fill="#e76624" font-size="16" font-weight="700">1</text>
+  <path d="M 44 274.6 L 48 273.9 L 52 257.1 L 56 256.8 L 60 269.4 L 64 266.6 L 68 264.3 L 72 256.7 L 76 260.9 L 80 259.9 L 84 258.4 L 88 249.8 L 92 253.8 L 96 252.4 L 100 257.8 L 104 262.2 L 108 261.2 L 112 253.8 L 116 252.1 L 120 249.2 L 124 245.5 L 128 245.9 L 132 254.5 L 136 252.8 L 140 254.8 L 144 265.1 L 148 259.6 L 152 261.3 L 156 256.6 L 160 253.9 L 164 260.3 L 168 257.8 L 172 265.4 L 176 274.9 L 180 269.5 L 184 261.0 L 188 274.1 L 192 272.3 L 196 271.0 L 200 273.8 L 204 270.7 L 208 270.5 L 212 261.9 L 216 272.3 L 220 270.9 L 224 255.5 L 228 265.0 L 232 263.2 L 236 257.5 L 240 257.7 L 244 256.0 L 248 263.0" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round"/>
+  <text x="262" y="266" fill="#338ced" font-size="16" font-weight="700">2</text>
+  <path d="M 44 302.3 L 48 306.7 L 52 302.4 L 56 305.5 L 60 304.9 L 64 293.9 L 68 292.1 L 72 306.3 L 76 295.3 L 80 294.5 L 84 308.0 L 88 298.5 L 92 305.2 L 96 299.0 L 100 302.5 L 104 294.3 L 108 303.8 L 112 308.9 L 116 303.7 L 120 308.7 L 124 308.5 L 128 298.7 L 132 312.3 L 136 310.3 L 140 306.1 L 144 302.2 L 148 318.0 L 152 311.5 L 156 316.5 L 160 319.7 L 164 316.8 L 168 320.5 L 172 310.9 L 176 317.8 L 180 310.8 L 184 319.0 L 188 317.1 L 192 302.1 L 196 301.8 L 200 302.2 L 204 314.6 L 208 303.9 L 212 306.2 L 216 299.3 L 220 302.1 L 224 299.0 L 228 297.7 L 232 301.3 L 236 300.9 L 240 306.4 L 244 302.3 L 248 306.8" fill="none" stroke="#00a888" stroke-width="2" stroke-linejoin="round"/>
+  <text x="262" y="312" fill="#00a888" font-size="16" font-weight="700">3</text>
+  <path d="M 44 342.0 L 48 338.9 L 52 343.7 L 56 339.0 L 60 337.2 L 64 343.3 L 68 352.7 L 72 351.0 L 76 350.9 L 80 341.8 L 84 348.2 L 88 344.5 L 92 343.6 L 96 343.5 L 100 346.6 L 104 360.5 L 108 359.8 L 112 360.5 L 116 361.3 L 120 351.3 L 124 354.1 L 128 360.4 L 132 362.8 L 136 365.3 L 140 365.8 L 144 351.5 L 148 360.6 L 152 361.3 L 156 357.8 L 160 351.1 L 164 355.6 L 168 347.7 L 172 361.9 L 176 359.6 L 180 352.8 L 184 347.2 L 188 357.1 L 192 350.0 L 196 354.6 L 200 353.2 L 204 346.4 L 208 344.1 L 212 347.0 L 216 343.8 L 220 338.9 L 224 341.6 L 228 351.1 L 232 337.7 L 236 338.4 L 240 349.6 L 244 344.3 L 248 349.9" fill="none" stroke="#9a7ce8" stroke-width="2" stroke-linejoin="round"/>
+  <text x="262" y="358" fill="#9a7ce8" font-size="16" font-weight="700">4</text>
+  <path d="M 96 192 V 374" fill="none" stroke="#4a5b75" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <path d="M 136 192 V 374" fill="none" stroke="#4a5b75" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <text x="116" y="398" fill="#dbe4f0" font-size="16" text-anchor="middle">one frame [f32; 4]</text>
+  <path d="M 288 246 H 368" fill="none" stroke="#dbe4f0" stroke-width="2" marker-end="url(#a0)"/>
+  <path d="M 288 322 H 368" fill="none" stroke="#dbe4f0" stroke-width="2" marker-end="url(#a0)"/>
+  <rect x="376" y="186" width="420" height="96" rx="10" fill="#12233a" stroke="#338ced" stroke-width="2"/>
+  <text x="400" y="222" fill="#f8fafc" font-size="20" font-weight="700">process</text>
+  <text x="400" y="248" fill="#a9b6c9" font-size="16">all voices at once: NEON, or AVX2 with FMA</text>
+  <text x="400" y="270" fill="#a9b6c9" font-size="16">found while the program runs</text>
+  <rect x="376" y="298" width="420" height="96" rx="10" fill="#0c2a28" stroke="#00a888" stroke-width="2"/>
+  <text x="400" y="334" fill="#f8fafc" font-size="20" font-weight="700">process_plain</text>
+  <text x="400" y="360" fill="#a9b6c9" font-size="16">the formula line by line, voice after voice</text>
+  <text x="400" y="382" fill="#a9b6c9" font-size="16">to read, and to compare with</text>
+  <path d="M 796 246 H 876" fill="none" stroke="#dbe4f0" stroke-width="2" marker-end="url(#a0)"/>
+  <path d="M 796 322 H 876" fill="none" stroke="#dbe4f0" stroke-width="2" marker-end="url(#a0)"/>
+  <text x="890" y="146" fill="#f8fafc" font-size="19" font-weight="700">The same block, changed</text>
+  <text x="890" y="170" fill="#a9b6c9" font-size="16">the same bits from both</text>
+  <path d="M 890 219.9 L 894 220.4 L 898 220.8 L 902 221.0 L 906 221.0 L 910 220.8 L 914 220.5 L 918 220.0 L 922 219.3 L 926 218.5 L 930 217.6 L 934 216.6 L 938 215.5 L 942 214.4 L 946 213.3 L 950 212.2 L 954 211.2 L 958 210.2 L 962 209.3 L 966 208.5 L 970 207.9 L 974 207.4 L 978 207.1 L 982 207.0 L 986 207.1 L 990 207.3 L 994 207.7 L 998 208.3 L 1002 209.0 L 1006 209.8 L 1010 210.7 L 1014 211.8 L 1018 212.9 L 1022 214.0 L 1026 215.1 L 1030 216.2 L 1034 217.2 L 1038 218.2 L 1042 219.0 L 1046 219.7 L 1050 220.3 L 1054 220.7 L 1058 220.9 L 1062 221.0 L 1066 220.9 L 1070 220.6 L 1074 220.1 L 1078 219.5 L 1082 218.7 L 1086 217.9 L 1090 216.9 L 1094 215.8 L 1098 214.7 L 1102 213.6 L 1106 212.5 L 1110 211.4 L 1114 210.4 L 1118 209.5 L 1122 208.7 L 1126 208.1 L 1130 207.5 L 1134 207.2 L 1138 207.0 L 1142 207.0 L 1146 207.2 L 1150 207.6" fill="none" stroke="#e76624" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M 890 266.4 L 894 265.8 L 898 265.1 L 902 264.3 L 906 263.4 L 910 262.3 L 914 261.3 L 918 260.2 L 922 259.0 L 926 257.9 L 930 256.9 L 934 255.9 L 938 255.1 L 942 254.4 L 946 253.8 L 950 253.3 L 954 253.1 L 958 253.0 L 962 253.1 L 966 253.4 L 970 253.8 L 974 254.4 L 978 255.2 L 982 256.0 L 986 257.0 L 990 258.0 L 994 259.1 L 998 260.3 L 1002 261.4 L 1006 262.4 L 1010 263.5 L 1014 264.4 L 1018 265.2 L 1022 265.9 L 1026 266.4 L 1030 266.8 L 1034 267.0 L 1038 267.0 L 1042 266.8 L 1046 266.5 L 1050 266.0 L 1054 265.3 L 1058 264.5 L 1062 263.6 L 1066 262.6 L 1070 261.6 L 1074 260.5 L 1078 259.3 L 1082 258.2 L 1086 257.2 L 1090 256.2 L 1094 255.3 L 1098 254.5 L 1102 253.9 L 1106 253.4 L 1110 253.1 L 1114 253.0 L 1118 253.1 L 1122 253.3 L 1126 253.7 L 1130 254.2 L 1134 254.9 L 1138 255.8 L 1142 256.7 L 1146 257.8 L 1150 258.8" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M 890 307.0 L 894 305.9 L 898 304.8 L 902 303.7 L 906 302.7 L 910 301.7 L 914 300.9 L 918 300.2 L 922 299.6 L 926 299.3 L 930 299.0 L 934 299.0 L 938 299.2 L 942 299.5 L 946 300.0 L 950 300.6 L 954 301.4 L 958 302.3 L 962 303.3 L 966 304.3 L 970 305.4 L 974 306.5 L 978 307.6 L 982 308.7 L 986 309.7 L 990 310.6 L 994 311.4 L 998 312.0 L 1002 312.5 L 1006 312.8 L 1010 313.0 L 1014 313.0 L 1018 312.8 L 1022 312.4 L 1026 311.8 L 1030 311.1 L 1034 310.3 L 1038 309.4 L 1042 308.4 L 1046 307.3 L 1050 306.2 L 1054 305.1 L 1058 304.0 L 1062 302.9 L 1066 302.0 L 1070 301.1 L 1074 300.4 L 1078 299.8 L 1082 299.3 L 1086 299.1 L 1090 299.0 L 1094 299.1 L 1098 299.4 L 1102 299.8 L 1106 300.4 L 1110 301.1 L 1114 302.0 L 1118 303.0 L 1122 304.0 L 1126 305.1 L 1130 306.2 L 1134 307.3 L 1138 308.4 L 1142 309.4 L 1146 310.4 L 1150 311.2" fill="none" stroke="#00a888" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M 890 346.7 L 894 346.0 L 898 345.5 L 902 345.2 L 906 345.0 L 910 345.0 L 914 345.2 L 918 345.6 L 922 346.1 L 926 346.8 L 930 347.6 L 934 348.5 L 938 349.5 L 942 350.6 L 946 351.7 L 950 352.8 L 954 353.9 L 958 355.0 L 962 355.9 L 966 356.8 L 970 357.6 L 974 358.2 L 978 358.6 L 982 358.9 L 986 359.0 L 990 358.9 L 994 358.7 L 998 358.3 L 1002 357.7 L 1006 356.9 L 1010 356.1 L 1014 355.1 L 1018 354.1 L 1022 353.0 L 1026 351.9 L 1030 350.8 L 1034 349.7 L 1038 348.7 L 1042 347.7 L 1046 346.9 L 1050 346.2 L 1054 345.7 L 1058 345.3 L 1062 345.0 L 1066 345.0 L 1070 345.1 L 1074 345.5 L 1078 345.9 L 1082 346.6 L 1086 347.4 L 1090 348.2 L 1094 349.2 L 1098 350.3 L 1102 351.4 L 1106 352.5 L 1110 353.6 L 1114 354.7 L 1118 355.7 L 1122 356.6 L 1126 357.4 L 1130 358.0 L 1134 358.5 L 1138 358.8 L 1142 359.0 L 1146 359.0 L 1150 358.8" fill="none" stroke="#9a7ce8" stroke-width="2" stroke-linejoin="round"/>
+  <rect x="376" y="460" width="200" height="110" rx="10" fill="#1a2233" stroke="#4a5b75" stroke-width="2"/>
+  <text x="476" y="496" fill="#f8fafc" font-size="19" font-weight="700" text-anchor="middle">Settings</text>
+  <text x="476" y="522" fill="#a9b6c9" font-size="16" text-anchor="middle">of each voice</text>
+  <text x="476" y="546" fill="#a9b6c9" font-size="16" text-anchor="middle">change between blocks</text>
+  <rect x="596" y="460" width="200" height="110" rx="10" fill="#2d1a12" stroke="#e76624" stroke-width="2"/>
+  <text x="696" y="496" fill="#f8fafc" font-size="19" font-weight="700" text-anchor="middle">Memory</text>
+  <text x="696" y="522" fill="#a9b6c9" font-size="16" text-anchor="middle">of each voice</text>
+  <text x="696" y="546" fill="#a9b6c9" font-size="16" text-anchor="middle">stays for the next block</text>
+  <path d="M 476 460 V 402" fill="none" stroke="#dbe4f0" stroke-width="2" marker-end="url(#a0)"/>
+  <path d="M 696 452 V 402" fill="none" stroke="#dbe4f0" stroke-width="2" marker-start="url(#a0)" marker-end="url(#a0)"/>
+  <text x="890" y="496" fill="#dbe4f0" font-size="17">No allocation, no lock,</text>
+  <text x="890" y="522" fill="#dbe4f0" font-size="17">no wait on this way.</text>
+</svg>

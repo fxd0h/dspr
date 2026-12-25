@@ -1,163 +1,177 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
 
-//! Feedback comb: the input plus a delayed copy of the output, which gives evenly spaced peaks, the
-//! building block of flangers, short echoes and reverbs. The delay line is a ring of 8 samples. The
-//! tap may lie between two samples; then the value is interpolated on a straight line.
+use crate::lanes::{fused, run, transpose, Lanes, Voices, Width, Work, F4};
+use crate::Effect;
 
-use super::{ops::*, Block, BLOCK};
-use core::arch::aarch64::*;
-
-/// Eight binary16 numbers, slot 0 first.
-pub type Ring = [u16; 8];
-
-/// The tap position as a whole number and a fraction.
-#[inline(always)]
-fn split(tap: f32) -> (u32, f32) {
-    let d = if 0.0 > tap { neg(tap) } else { tap };
-    // Not below 2^31, or NaN: the fixed value.
-    let whole = if d < 2147483648.0 { d as i32 as u32 } else { 0x8000_0000 };
-    (whole, sub(d, floor(d)))
-}
-
-/// The formulas, one line at a time. Returns the whole part of the tap position.
-pub fn plain(buffer: &mut Block, tap: f32, gain: f32, ring: &mut Ring) -> u32 {
-    let (whole, phi) = split(tap);
-    let mut r = widen(ring);
-    for (n, s) in buffer.iter_mut().enumerate() {
-        let at = whole as usize + n;
-        let t0 = r[at % 8];
-        let t1 = r[(at + 1) % 8];
-        let y = fused(phi, sub(t1, t0), t0);
-        r[n % 8] = fused(y, gain, *s);
-        *s = y;
-    }
-    *ring = narrow_toward_zero(&r);
-    whole
-}
-
-/// One version of the loop for each place of the tap.
+/// Feedback comb: the output is the sound from `delay` samples ago, and a part of the output goes back into the delay line. It gives evenly
+/// spaced peaks, and is a building block of flangers, echoes and reverbs. The output holds only the delayed sound; add the input to it if
+/// you want both.
 ///
-/// With the place known, eight samples in a row use fixed slots, so the ring lives in eight
-/// registers and no value goes through memory. The samples stay single on purpose: an output needs
-/// one that is only 1 to 7 samples old, and the processor overlaps single samples exactly as far as
-/// that distance allows. Groups of four would have to wait for the newest lane.
-pub fn fast(buffer: &mut Block, tap: f32, gain: f32, ring: &mut Ring) -> u32 {
-    let (whole, phi) = split(tap);
-    let r = widen(ring);
-    let r = match whole % 8 {
-        0 => run::<0>(buffer, phi, gain, r),
-        1 => run::<1>(buffer, phi, gain, r),
-        2 => run::<2>(buffer, phi, gain, r),
-        3 => run::<3>(buffer, phi, gain, r),
-        4 => run::<4>(buffer, phi, gain, r),
-        5 => run::<5>(buffer, phi, gain, r),
-        6 => run::<6>(buffer, phi, gain, r),
-        _ => run::<7>(buffer, phi, gain, r),
-    };
-    *ring = narrow_toward_zero(&r);
-    whole
-}
-
-#[inline(always)]
-fn run<const TAP: usize>(buffer: &mut Block, phi: f32, gain: f32, mut r: [f32; 8]) -> [f32; 8] {
-    for eight in buffer.chunks_exact_mut(8) {
-        macro_rules! sample {
-            ($($n:literal)*) => {$(
-                let t0 = r[(TAP + $n) % 8];
-                let t1 = r[(TAP + 1 + $n) % 8];
-                let y = fused(phi, sub(t1, t0), t0);
-                r[$n] = fused(y, gain, eight[$n]);
-                eight[$n] = y;
-            )*};
-        }
-        sample!(0 1 2 3 4 5 6 7);
-    }
-    r
-}
-
-/// N independent channels, each with its own buffer, tap, gain and ring; the same bits as N calls of
-/// [`fast`]. Returns the whole parts of the taps. N must be a multiple of 4.
+/// The delay is counted in samples and may lie between two of them; then the value is taken from the straight line between the two. With
+/// `whole` and `part` for the two parts of the delay, `line[n]` for what went into the line at sample n, and `fused(p, q, r)` = p q + r
+/// rounded once:
 ///
-/// The gain comes only when four neighbours (0..4, 4..8) have taps on the same slot, that is, the
-/// same whole part modulo 8; then they share vectors, one lane each. Others are done one by one.
-pub fn voices<const N: usize>(
-    buffers: [&mut Block; N],
-    taps: &[f32; N],
-    gains: &[f32; N],
-    rings: [&mut Ring; N],
-) -> [u32; N] {
-    const { assert!(N % 4 == 0) };
-    let split = taps.map(split);
-    let at = buffers.map(|b| b as *mut Block);
-    for first in (0..N).step_by(4) {
-        let slot = split[first].0 % 8;
-        if (1..4).any(|v| split[first + v].0 % 8 != slot) {
-            for v in first..first + 4 {
-                // SAFETY: the only use of this block at this time.
-                fast(unsafe { &mut *at[v] }, taps[v], gains[v], rings[v]);
-            }
-            continue;
-        }
-        let at: [*mut f32; 4] = core::array::from_fn(|v| at[first + v].cast());
-        let phi = vector(core::array::from_fn(|v| split[first + v].1));
-        let gain = vector(core::array::from_fn(|v| gains[first + v]));
-        let r: [[f32; 8]; 4] = core::array::from_fn(|v| widen(rings[first + v]));
-        // SAFETY: four different blocks.
-        let r = unsafe {
-            match slot {
-                0 => together::<0>(at, phi, gain, r),
-                1 => together::<1>(at, phi, gain, r),
-                2 => together::<2>(at, phi, gain, r),
-                3 => together::<3>(at, phi, gain, r),
-                4 => together::<4>(at, phi, gain, r),
-                5 => together::<5>(at, phi, gain, r),
-                6 => together::<6>(at, phi, gain, r),
-                _ => together::<7>(at, phi, gain, r),
-            }
-        };
-        for v in 0..4 {
-            *rings[first + v] = narrow_toward_zero(&r[v]);
-        }
-    }
-    split.map(|(whole, _)| whole)
+/// ```text
+/// newer = line[n - whole];  older = line[n - whole - 1]
+/// output[n] = fused(part, round(older - newer), newer)
+/// line[n] = fused(output[n], feedback, input[n])
+/// ```
+///
+/// ```
+/// use dspr::{Comb, Effect};
+///
+/// let mut comb = Comb::<1>::new(100, 3.0, 0.5);
+/// let mut block = [[0.0f32]; 10];
+/// block[0] = [1.0];
+/// comb.process(&mut block);
+/// assert_eq!(block.as_flattened(), [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.25]);
+/// ```
+///
+/// With a `feedback` of 1 or more, or -1 or less, the sound does not die away.
+#[derive(Clone, Debug)]
+pub struct Comb<const N: usize> {
+    /// One ring of `length` samples for each voice, one after another. The length is a power of two.
+    rings: Vec<f32>,
+    length: usize,
+    /// Where the next sample goes.
+    at: usize,
+    whole: [usize; N],
+    part: [f32; N],
+    feedback: [f32; N],
 }
 
-/// SAFETY: `at` are four different blocks.
-#[inline(always)]
-unsafe fn together<const TAP: usize>(
-    at: [*mut f32; 4],
-    phi: float32x4_t,
-    gain: float32x4_t,
-    rings: [[f32; 8]; 4],
-) -> [[f32; 8]; 4] {
-    let half = |from: usize| transpose(rings.map(|r| vld1q_f32(r.as_ptr().add(from))));
-    let ([r0, r1, r2, r3], [r4, r5, r6, r7]) = (half(0), half(4));
-    let mut r = [r0, r1, r2, r3, r4, r5, r6, r7];
-    for n in (0..BLOCK).step_by(8) {
-        macro_rules! four {
-            ($from:literal: $($n:literal)*) => {
-                let x = transpose(at.map(|at| vld1q_f32(at.add(n + $from))));
-                let y = [$({
-                    let t0 = r[(TAP + $from + $n) % 8];
-                    let t1 = r[(TAP + 1 + $from + $n) % 8];
-                    let y = fused4(phi, sub4(t1, t0), t0);
-                    r[$from + $n] = fused4(y, gain, x[$n]);
-                    y
-                }),*];
-                for (at, y) in at.iter().zip(transpose(y)) {
-                    vst1q_f32(at.add(n + $from), y);
+impl<const N: usize> Comb<N>
+where
+    Voices: Width<N>,
+{
+    /// All voices with the same delay in samples and the same feedback. `longest` is the longest delay that [`set`](Comb::set) will be able to give, at least 1.
+    /// This allocates the delay lines.
+    pub fn new(longest: usize, delay: f32, feedback: f32) -> Self {
+        let length = (longest.max(1) + 2).next_power_of_two().max(256);
+        let mut new = Comb { rings: vec![0.0; N * length], length, at: 0, whole: [1; N], part: [0.0; N], feedback: [0.0; N] };
+        (0..N).for_each(|voice| new.set(voice, delay, feedback));
+        new
+    }
+
+    /// The longest delay in samples. It can be more than was asked for.
+    pub fn longest(&self) -> usize {
+        self.length - 2
+    }
+
+    /// New settings for one voice, from the next sample on. The delay is limited to the range from 1 to [`longest`](Comb::longest).
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn set(&mut self, voice: usize, delay: f32, feedback: f32) {
+        // Written so that a NaN gives 1.
+        let delay = if delay > 1.0 { delay } else { 1.0 };
+        let longest = self.longest();
+        // Compared as whole numbers, since a large `longest` may not fit in an f32.
+        let whole = delay as usize;
+        (self.whole[voice], self.part[voice]) = if whole < longest { (whole, delay - whole as f32) } else { (longest, 0.0) };
+        self.feedback[voice] = feedback;
+    }
+
+    /// The formulas for one voice and a few samples, `at` being where the first goes.
+    #[inline(always)]
+    fn plain(&mut self, v: usize, mut at: usize, block: &mut [[f32; N]]) {
+        let ring = &mut self.rings[v * self.length..][..self.length];
+        let last = self.length - 1;
+        for frame in block {
+            let newer = ring[at.wrapping_sub(self.whole[v]) & last];
+            let older = ring[at.wrapping_sub(self.whole[v] + 1) & last];
+            let y = fused(self.part[v], older - newer, newer);
+            ring[at] = fused(y, self.feedback[v], frame[v]);
+            frame[v] = y;
+            at = (at + 1) & last;
+        }
+    }
+
+    /// Four samples of voice `v`, if the delay is 4 or more and no part of the ring in use goes over its end.
+    #[inline(always)]
+    fn four(&mut self, v: usize, x: F4) -> Option<F4> {
+        let from = self.at.wrapping_sub(self.whole[v] + 1) & (self.length - 1);
+        if self.whole[v] < 4 || from + 5 > self.length || self.at + 4 > self.length {
+            return None;
+        }
+        let ring = &mut self.rings[v * self.length..][..self.length];
+        let (older, newer) = (F4::load(&ring[from..][..4]), F4::load(&ring[from + 1..][..4]));
+        let y = F4::splat(self.part[v]).fused(older.sub(newer), newer);
+        y.fused(F4::splat(self.feedback[v]), x).store(&mut ring[self.at..][..4]);
+        Some(y)
+    }
+}
+
+struct Run<'a, const N: usize>(&'a mut Comb<N>, &'a mut [[f32; N]]);
+
+impl<const N: usize> Work for Run<'_, N>
+where
+    Voices: Width<N>,
+{
+    /// Four samples in time at once for each voice. That works because an output needs only what went into the line at least `whole` samples ago.
+    #[inline(always)]
+    fn fast(self) {
+        let Run(comb, block) = self;
+        let (fours, rest) = block.as_chunks_mut::<4>();
+        for four in fours {
+            if N.is_multiple_of(4) {
+                for first in (0..N).step_by(4) {
+                    let mut y = transpose(four.each_ref().map(|frame| F4::load(&frame[first..][..4])));
+                    let mut left = [false; 4];
+                    for v in 0..4 {
+                        match comb.four(first + v, y[v]) {
+                            Some(out) => y[v] = out,
+                            None => left[v] = true,
+                        }
+                    }
+                    for (frame, y) in four.iter_mut().zip(transpose(y)) {
+                        y.store(&mut frame[first..][..4]);
+                    }
+                    for v in (0..4).filter(|v| left[*v]) {
+                        comb.plain(first + v, comb.at, four);
+                    }
                 }
-            };
+            } else {
+                for v in 0..N {
+                    let mut x = four.each_ref().map(|frame| frame[v]);
+                    match comb.four(v, F4::load(&x)) {
+                        Some(y) => {
+                            y.store(&mut x);
+                            four.iter_mut().zip(x).for_each(|(frame, y)| frame[v] = y);
+                        }
+                        None => comb.plain(v, comb.at, four),
+                    }
+                }
+            }
+            comb.at = (comb.at + 4) & (comb.length - 1);
         }
-        four!(0: 0 1 2 3);
-        four!(4: 0 1 2 3);
+        comb.process_plain(rest);
     }
-    let (low, high) = (transpose([r[0], r[1], r[2], r[3]]), transpose([r[4], r[5], r[6], r[7]]));
-    core::array::from_fn(|v| {
-        let mut out = [0.0; 8];
-        vst1q_f32(out.as_mut_ptr(), low[v]);
-        vst1q_f32(out.as_mut_ptr().add(4), high[v]);
-        out
-    })
+
+    fn plain(self) {
+        self.0.process_plain(self.1);
+    }
+}
+
+impl<const N: usize> Effect<N> for Comb<N>
+where
+    Voices: Width<N>,
+{
+    fn process(&mut self, block: &mut [[f32; N]]) {
+        run(Run(self, block));
+    }
+
+    #[inline]
+    fn process_plain(&mut self, block: &mut [[f32; N]]) {
+        for v in 0..N {
+            self.plain(v, self.at, block);
+        }
+        self.at = (self.at + block.len()) & (self.length - 1);
+    }
+
+    fn reset(&mut self) {
+        self.rings.fill(0.0);
+        self.at = 0;
+    }
 }

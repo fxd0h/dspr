@@ -3,20 +3,25 @@
 
 [package]
 name = "dspr"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 rust-version = "1.88"
 authors = ["fxd0h <weimaraner@gmail.com>"]
 license = "GPL-3.0-only"
-description = "Audio filters for 64-bit Arm that do 1, 4 or 8 voices in one call, always with the same bits"
+description = "Sound functions for 1 to 16 voices at once that give the same bits on every machine: filters, envelope, comb, curve"
 repository = "https://github.com/fxd0h/dspr"
-keywords = ["audio", "dsp", "filter", "neon", "biquad"]
+keywords = ["audio", "dsp", "filter", "deterministic", "neon"]
 categories = ["multimedia::audio"]
-exclude = ["docs/assets"]
+exclude = [".github", "docs/assets"]
 documentation = "https://docs.rs/dspr"
 
-[package.metadata.docs.rs]
-default-target = "aarch64-apple-darwin"
-targets = []
+[lints.rust]
+missing_docs = "warn"
 
-[dependencies]
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+[profile.test]
+opt-level = 2

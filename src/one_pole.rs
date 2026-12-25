@@ -1,141 +1,93 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
 
-//! One-pole filter: the simplest low-pass. Each output is a part of the input plus a part of the
-//! output before it:
-//!
-//! ```text
-//! y[n] = A x[n] - B y[n-1]
-//! ```
-//!
-//! As in the biquad, the formula is put into itself so that four outputs depend only on four new
-//! inputs and on one old output.
+use crate::design::OnePoleCoefficients;
+use crate::lanes::{fused, run, Lanes, Voices, Width, Work, V};
+use crate::Effect;
 
-use super::{ops::*, Block, BLOCK};
-use core::arch::aarch64::*;
-
-/// Only element 0 is read (y[-1]). All four are written with the last output.
-pub type State = [f32; 4];
-
-/// Weights of one group, by term; element k belongs to output n+k.
-struct Weights {
-    x3: [f32; 4],
-    x2: [f32; 4],
-    x1: [f32; 4],
-    x0: [f32; 4],
-    y: [f32; 4],
+/// The simplest filter: each output is a part of the input and a part of the output before it. As a low-pass its settings come from
+/// [`design::one_pole_low_pass`](crate::design::one_pole_low_pass). It is also the usual way to smooth a control value.
+///
+/// ```
+/// use dspr::{design, Effect, OnePole};
+///
+/// // A volume that jumps from 0 to 1 becomes a smooth rise.
+/// let mut volume = [[1.0f32]; 480];
+/// OnePole::new(design::one_pole_low_pass(48000.0, 100.0)).process(&mut volume);
+/// assert!(volume[0][0] < 0.02 && volume[479][0] > 0.99);
+/// ```
+///
+/// For each voice, with `fused(p, q, r)` = p q + r rounded once:
+///
+/// ```text
+/// y[n] = fused(-b, y[n-1], round(a x[n]))
+/// ```
+#[derive(Clone, Debug)]
+pub struct OnePole<const N: usize> {
+    a: [f32; N],
+    minus_b: [f32; N],
+    last: [f32; N],
 }
 
-/// The terms with `o`, `z` and `q` are zero for a finite B. They stay because they decide the sign
-/// of zero results and carry infinities to all outputs.
-#[inline(always)]
-fn weights(a: f32, b: f32) -> Weights {
-    let o = mul(b, 0.0);
-    let z = neg(o);
-    let q = mul(z, b);
-    let a1 = sub(a, o);
-    let a2 = sub(a, q);
-    let a3 = fused(q, b, a);
-    let bb = mul(b, b);
-    Weights {
-        x3: [0.0, z, mul(o, b), a3],
-        x2: [0.0, z, a2, mul(neg(a2), b)],
-        x1: [0.0, a1, mul(neg(a1), b), mul(mul(a1, b), b)],
-        x0: [a, mul(neg(a), b), mul(mul(a, b), b), mul(mul(mul(neg(a), b), b), b)],
-        y: [neg(b), bb, mul(neg(bb), b), mul(mul(bb, b), b)],
+impl<const N: usize> OnePole<N>
+where
+    Voices: Width<N>,
+{
+    /// All voices with the same settings.
+    pub fn new(settings: OnePoleCoefficients) -> Self {
+        OnePole { a: [settings.a; N], minus_b: [-settings.b; N], last: [0.0; N] }
+    }
+
+    /// New settings for one voice, from the next sample on.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn set(&mut self, voice: usize, settings: OnePoleCoefficients) {
+        (self.a[voice], self.minus_b[voice]) = (settings.a, -settings.b);
     }
 }
 
-/// The formulas, one line at a time.
-pub fn plain(buffer: &mut Block, a: f32, b: f32, state: &mut State) {
-    let w = weights(a, b);
-    let mut last = state[0];
-    for group in buffer.chunks_exact_mut(4) {
-        let x = [group[0], group[1], group[2], group[3]];
-        for k in 0..4 {
-            let s = mul(x[3], w.x3[k]);
-            let s = fused(w.x2[k], x[2], s);
-            let s = fused(w.x1[k], x[1], s);
-            let s = fused(w.x0[k], x[0], s);
-            group[k] = fused(w.y[k], last, s);
+struct Run<'a, const N: usize>(&'a mut OnePole<N>, &'a mut [[f32; N]]);
+
+impl<const N: usize> Work for Run<'_, N>
+where
+    Voices: Width<N>,
+{
+    #[inline(always)]
+    fn fast(self) {
+        let Run(OnePole { a, minus_b, last }, block) = self;
+        let (a, minus_b, mut y) = (V::<N>::load(a), V::<N>::load(minus_b), V::<N>::load(last));
+        for frame in block {
+            y = minus_b.fused(y, a.mul(V::<N>::load(frame)));
+            y.store(frame);
         }
-        last = group[3];
-    }
-    *state = [last; 4];
-}
-
-/// The weights as vectors, and the last group of outputs (lane 3 is the newest).
-struct Running {
-    w: [float32x4_t; 5],
-    y: float32x4_t,
-}
-
-impl Running {
-    #[inline(always)]
-    fn new(a: f32, b: f32, state: &State) -> Running {
-        let w = weights(a, b);
-        Running {
-            w: [vector(w.x3), vector(w.x2), vector(w.x1), vector(w.x0), vector(w.y)],
-            // SAFETY: a lane move.
-            y: unsafe { vdupq_n_f32(state[0]) },
-        }
+        y.store(last);
     }
 
-    /// Four outputs from four inputs. The old output enters in the last fused step only.
-    #[inline(always)]
-    fn step(&mut self, x: float32x4_t) -> float32x4_t {
-        let [w3, w2, w1, w0, wy] = self.w;
-        // SAFETY: a lane move.
-        let s = mul4(unsafe { vdupq_laneq_f32::<3>(x) }, w3);
-        let s = fused4_lane2(w2, x, s);
-        let s = fused4_lane1(w1, x, s);
-        let s = fused4_lane0(w0, x, s);
-        self.y = fused4_lane3(wy, self.y, s);
-        self.y
-    }
-
-    #[inline(always)]
-    fn state(&self) -> State {
-        // SAFETY: a lane move.
-        [unsafe { vgetq_lane_f32::<3>(self.y) }; 4]
+    fn plain(self) {
+        self.0.process_plain(self.1);
     }
 }
 
-/// Four outputs per step. Groups are one multiply-add apart, and the steps on the inputs of later
-/// groups overlap with it.
-pub fn fast(buffer: &mut Block, a: f32, b: f32, state: &mut State) {
-    let mut r = Running::new(a, b, state);
-    for groups in buffer.chunks_exact_mut(16) {
-        for i in [0, 4, 8, 12] {
-            // SAFETY: four floats at i, inside the 16.
-            unsafe {
-                let at = groups.as_mut_ptr().add(i);
-                vst1q_f32(at, r.step(vld1q_f32(at)));
+impl<const N: usize> Effect<N> for OnePole<N>
+where
+    Voices: Width<N>,
+{
+    fn process(&mut self, block: &mut [[f32; N]]) {
+        run(Run(self, block));
+    }
+
+    fn process_plain(&mut self, block: &mut [[f32; N]]) {
+        for v in 0..N {
+            for frame in block.iter_mut() {
+                let y = fused(self.minus_b[v], self.last[v], self.a[v] * frame[v]);
+                self.last[v] = y;
+                frame[v] = y;
             }
         }
     }
-    *state = r.state();
-}
 
-/// N independent channels, each with its own buffer, coefficients and state; the same bits as N
-/// calls of [`fast`]. N must be a multiple of 4; four run side by side, more were not faster.
-pub fn voices<const N: usize>(buffers: [&mut Block; N], a: &[f32; N], b: &[f32; N], states: [&mut State; N]) {
-    const { assert!(N % 4 == 0) };
-    let at = buffers.map(|b| b.as_mut_ptr());
-    for first in (0..N).step_by(4) {
-        let mut r: [Running; 4] =
-            core::array::from_fn(|v| Running::new(a[first + v], b[first + v], states[first + v]));
-        for n in (0..BLOCK).step_by(4) {
-            for v in 0..4 {
-                // SAFETY: n + 3 is inside the block.
-                unsafe {
-                    let at = at[first + v].add(n);
-                    vst1q_f32(at, r[v].step(vld1q_f32(at)));
-                }
-            }
-        }
-        for v in 0..4 {
-            *states[first + v] = r[v].state();
-        }
+    fn reset(&mut self) {
+        self.last = [0.0; N];
     }
 }

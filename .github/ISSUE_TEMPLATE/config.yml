@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
+
+blank_issues_enabled: true
+contact_links:
+  - name: A fault in the use of memory
+    url: https://github.com/fxd0h/dspr/security/advisories/new
+    about: Please report it privately.
