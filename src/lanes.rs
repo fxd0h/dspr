@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
+
+//! Vectors of voices. One function is one rounding, in every form.
+
+/// The steps that the fast forms are made of; each works on every lane apart.
+pub trait Lanes: Copy {
+    fn splat(value: f32) -> Self;
+    /// Takes the first values of `from`.
+    fn load(from: &[f32]) -> Self;
+    fn store(self, to: &mut [f32]);
+    fn sub(self, other: Self) -> Self;
+    fn mul(self, other: Self) -> Self;
+    fn div(self, other: Self) -> Self;
+    /// `self * by + plus` with one rounding.
+    fn fused(self, by: Self, plus: Self) -> Self;
+    fn abs(self) -> Self;
+    /// `yes` where `self >= other`, else `no`; `no` where one is a NaN.
+    fn pick_ge(self, other: Self, yes: Self, no: Self) -> Self;
+}
+
+impl Lanes for f32 {
+    #[inline(always)]
+    fn splat(value: f32) -> f32 {
+        value
+    }
+    #[inline(always)]
+    fn load(from: &[f32]) -> f32 {
+        from[0]
+    }
+    #[inline(always)]
+    fn store(self, to: &mut [f32]) {
+        to[0] = self;
+    }
+    #[inline(always)]
+    fn sub(self, other: f32) -> f32 {
+        self - other
+    }
+    #[inline(always)]
+    fn mul(self, other: f32) -> f32 {
+        self * other
+    }
+    #[inline(always)]
+    fn div(self, other: f32) -> f32 {
+        self / other
+    }
+    #[inline(always)]
+    fn fused(self, by: f32, plus: f32) -> f32 {
+        self.mul_add(by, plus)
+    }
+    #[inline(always)]
+    fn abs(self) -> f32 {
+        f32::abs(self)
+    }
+    #[inline(always)]
+    fn pick_ge(self, other: f32, yes: f32, no: f32) -> f32 {
+        if self >= other {
+            yes
+        } else {
+            no
+        }
+    }
+}
+
+/// Several vectors side by side.
+impl<L: Lanes, const K: usize> Lanes for [L; K] {
+    #[inline(always)]
+    fn splat(value: f32) -> Self {
+        [L::splat(value); K]
+    }
+    #[inline(always)]
+    fn load(from: &[f32]) -> Self {
+        let each = size_of::<L>() / 4;
+        core::array::from_fn(|k| L::load(&from[k * each..][..each]))
+    }
+    #[inline(always)]
+    fn store(self, to: &mut [f32]) {
+        let each = size_of::<L>() / 4;
+        for (k, lane) in self.into_iter().enumerate() {
+            lane.store(&mut to[k * each..][..each]);
+        }
+    }
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        core::array::from_fn(|k| self[k].sub(other[k]))
+    }
+    #[inline(always)]
+    fn mul(self, other: Self) -> Self {
+        core::array::from_fn(|k| self[k].mul(other[k]))
+    }
+    #[inline(always)]
+    fn div(self, other: Self) -> Self {
+        core::array::from_fn(|k| self[k].div(other[k]))
+    }
+    #[inline(always)]
+    fn fused(self, by: Self, plus: Self) -> Self {
+        core::array::from_fn(|k| self[k].fused(by[k], plus[k]))
+    }
+    #[inline(always)]
+    fn abs(self) -> Self {
+        core::array::from_fn(|k| self[k].abs())
+    }
+    #[inline(always)]
+    fn pick_ge(self, other: Self, yes: Self, no: Self) -> Self {
+        core::array::from_fn(|k| self[k].pick_ge(other[k], yes[k], no[k]))
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+mod four {
+    use super::Lanes;
+    use core::arch::aarch64::*;
+
+    #[derive(Clone, Copy)]
+    pub struct F4(float32x4_t);
+
+    // SAFETY, for this whole block: NEON belongs to every aarch64 target with floating point, and loads and stores go through slices
+    // whose length was checked.
+    impl Lanes for F4 {
+        #[inline(always)]
+        fn splat(value: f32) -> F4 {
+            F4(unsafe { vdupq_n_f32(value) })
+        }
+        #[inline(always)]
+        fn load(from: &[f32]) -> F4 {
+            let from = &from[..4];
+            F4(unsafe { vld1q_f32(from.as_ptr()) })
+        }
+        #[inline(always)]
+        fn store(self, to: &mut [f32]) {
+            let to = &mut to[..4];
+            unsafe { vst1q_f32(to.as_mut_ptr(), self.0) }
+        }
+        #[inline(always)]
+        fn sub(self, other: F4) -> F4 {
+            F4(unsafe { vsubq_f32(self.0, other.0) })
+        }
+        #[inline(always)]
+        fn mul(self, other: F4) -> F4 {
+            F4(unsafe { vmulq_f32(self.0, other.0) })
+        }
+        #[inline(always)]
+        fn div(self, other: F4) -> F4 {
+            F4(unsafe { vdivq_f32(self.0, other.0) })
+        }
+        #[inline(always)]
+        fn fused(self, by: F4, plus: F4) -> F4 {
+            F4(unsafe { vfmaq_f32(plus.0, self.0, by.0) })
+        }
+        #[inline(always)]
+        fn abs(self) -> F4 {
+            F4(unsafe { vabsq_f32(self.0) })
+        }
+        #[inline(always)]
+        fn pick_ge(self, other: F4, yes: F4, no: F4) -> F4 {
+            F4(unsafe { vbslq_f32(vcgeq_f32(self.0, other.0), yes.0, no.0) })
+        }
+    }
+
+    /// Rows to columns.
+    #[inline(always)]
+    pub fn transpose([a, b, c, d]: [F4; 4]) -> [F4; 4] {
+        // SAFETY: moves between registers.
+        unsafe {
+            let (ac0, ac1) = (vzip1q_f32(a.0, c.0), vzip2q_f32(a.0, c.0));
+            let (bd0, bd1) = (vzip1q_f32(b.0, d.0), vzip2q_f32(b.0, d.0));
+            [F4(vzip1q_f32(ac0, bd0)), F4(vzip2q_f32(ac0, bd0)), F4(vzip1q_f32(ac1, bd1)), F4(vzip2q_f32(ac1, bd1))]
+        }
+    }
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+mod four {
+    pub type F4 = [f32; 4];
+
+    /// Rows to columns.
+    #[inline(always)]
+    pub fn transpose(m: [F4; 4]) -> [F4; 4] {
+        core::array::from_fn(|i| core::array::from_fn(|j| m[j][i]))
+    }
+}
+
+pub use four::{transpose, F4};
+
+/// Carries the numbers of voices that work at once: `Voices: Width<N>` holds for N = 1, 2, 4, 8 and 16.
+pub struct Voices;
+
+/// `N` voices can work at once. Only this library implements it.
+pub trait Width<const N: usize>: hidden::Vector<N> {}
+
+pub(crate) mod hidden {
+    pub trait Vector<const N: usize> {
+        type V: super::Lanes;
+    }
+}
+
+macro_rules! widths {
+    ($($n:literal $v:ty;)*) => {$(
+        impl hidden::Vector<$n> for Voices { type V = $v; }
+        impl Width<$n> for Voices {}
+    )*};
+}
+widths! { 1 f32; 2 [f32; 2]; 4 F4; 8 [F4; 2]; 16 [F4; 4]; }
+
+/// The vector for `N` voices.
+pub type V<const N: usize> = <Voices as hidden::Vector<N>>::V;
+
+/// A loop in two forms.
+pub trait Work {
+    /// The fast form. It must be `#[inline(always)]`, so that it is compiled for the instructions of the place that calls it.
+    fn fast(self);
+    fn plain(self);
+}
+
+/// Runs the fast form where the processor has a fused multiply-add, else the plain one. All ARM64 processors have it. On x86-64 it came with AVX2, so
+/// the two are asked for together.
+#[inline(always)]
+pub fn run(job: impl Work) {
+    if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
+        return job.fast();
+    }
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        #[target_feature(enable = "avx2,fma")]
+        fn with_fma(job: impl Work) {
+            job.fast();
+        }
+        // SAFETY: the two features were found.
+        return unsafe { with_fma(job) };
+    }
+    job.plain();
+}
+
+/// `p * q + r` with one rounding, for the plain forms. Where the processor may not have it in one instruction, it is made from steps
+/// that every processor has, and no function of the system is asked.
+#[inline(always)]
+pub fn fused(p: f32, q: f32, r: f32) -> f32 {
+    if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
+        p.mul_add(q, r)
+    } else {
+        fused_in_steps(p, q, r)
+    }
+}
+
+/// The product of two `f32` is exact as an `f64`, the sum is not. Two roundings, to `f64` and then to `f32`, can differ from one. They do not if the
+/// first one is "to odd": a sum that is not exact gets a last bit of 1. (S. Boldo and G. Melquiond, "Emulation of a FMA and
+/// correctly rounded sums: proved algorithms using rounding to odd", 2008.)
+fn fused_in_steps(p: f32, q: f32, r: f32) -> f32 {
+    let (product, r) = (f64::from(p) * f64::from(q), f64::from(r));
+    let sum = product + r;
+    // What the sum lost (Knuth's TwoSum). NaN if something is infinite.
+    let back = sum - product;
+    let lost = (product - (sum - back)) + (r - back);
+    let bits = sum.to_bits();
+    if lost == 0.0 || lost.is_nan() || bits & 1 == 1 {
+        return sum as f32;
+    }
+    // The last bit is 0, so the neighbour toward the exact sum is odd.
+    let away = (lost > 0.0) == (sum > 0.0);
+    f64::from_bits(if away { bits + 1 } else { bits - 1 }) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fused_in_steps;
+
+    #[test]
+    fn fused_in_steps_is_one_rounding() {
+        let mut s = 88172645463325252u64;
+        let mut next = || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s >> 16
+        };
+        let mut twice = 0;
+        for n in 0..4_000_000 {
+            let [p, q, mut r] = [0; 3].map(|_| f32::from_bits(next() as u32));
+            if n % 2 == 0 {
+                // Near a tie: the exponent of r is close to that of the product, and p and q have few bits.
+                let shift = next() % 40;
+                let (p, q) = (f32::from_bits(p.to_bits() & 0xFFFF_F000), f32::from_bits(q.to_bits() & 0xFFFF_F000));
+                r = p * q * f32::exp2(shift as f32 - 20.0);
+                let (got, want) = (fused_in_steps(p, q, r), p.mul_add(q, r));
+                assert!(got.to_bits() == want.to_bits() || got.is_nan() && want.is_nan(), "{p:e} {q:e} {r:e}: {got:e} {want:e}");
+            }
+            let (got, want) = (fused_in_steps(p, q, r), p.mul_add(q, r));
+            assert!(got.to_bits() == want.to_bits() || got.is_nan() && want.is_nan(), "{p:e} {q:e} {r:e}: {got:e} {want:e}");
+            twice += (((p as f64 * q as f64 + r as f64) as f32).to_bits() != want.to_bits() && !want.is_nan()) as u32;
+        }
+        // A product that is half of the last place of r, and a very little more or less: here two plain roundings go wrong. The two factors
+        // are (1 + e)(1 - e) = 1 - e^2 or (1 + e)(1 + e), with e^2 below the last place of the f64 sum.
+        for n in 0..1_000_000 {
+            let r = f32::from_bits(0x3F80_0000 | next() as u32 & 0x7F_FFFF) * if n % 2 == 0 { 1.0 } else { -1.0 };
+            let e = f32::exp2(-((15 + next() % 9) as f32));
+            let half = f32::EPSILON / 2.0 * if n % 4 < 2 { 1.0 } else { -1.0 };
+            let (p, q) = ((1.0 + e) * half, 1.0 - e);
+            let (got, want) = (fused_in_steps(p, q, r), p.mul_add(q, r));
+            assert_eq!(got.to_bits(), want.to_bits(), "{p:e} {q:e} {r:e}");
+            twice += ((p as f64 * q as f64 + r as f64) as f32 != want) as u32;
+        }
+        assert!(twice > 100_000, "the test must meet cases where two roundings differ from one: {twice}");
+    }
+}

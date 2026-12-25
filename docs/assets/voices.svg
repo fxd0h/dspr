@@ -1,0 +1,169 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only
+     Copyright (C) 2026 fxd0h <weimaraner@gmail.com> -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" width="1200" height="640" role="img" aria-labelledby="t d" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <title id="t">What voices at once means</title>
+  <desc id="d">One voice: each output waits for the one before it, about four cycles. Four voices share a vector and eight share two, which take their steps in the same waiting time.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0b101b"/><stop offset="100%" stop-color="#111827"/></linearGradient>
+    <marker id="a0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#dbe4f0"/></marker>
+  </defs>
+  <rect width="1200" height="640" rx="16" fill="url(#bg)"/>
+  <rect x="1" y="1" width="1198" height="638" rx="15" fill="none" stroke="#1e293b" stroke-width="2"/>
+  <text x="44" y="54" fill="#f8fafc" font-size="26" font-weight="700">What voices at once means</text>
+  <text x="44" y="84" fill="#a9b6c9" font-size="17">A biquad: each output needs the output before it. Drawn as a schedule; lengths are not to scale.</text>
+  <path d="M 286 120 V 462" fill="none" stroke="#233047" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <path d="M 492 120 V 462" fill="none" stroke="#233047" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <path d="M 698 120 V 462" fill="none" stroke="#233047" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <path d="M 904 120 V 462" fill="none" stroke="#233047" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <path d="M 1110 120 V 462" fill="none" stroke="#233047" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <text x="380" y="128" fill="#dbe4f0" font-size="16" text-anchor="middle">sample 1</text>
+  <text x="586" y="128" fill="#dbe4f0" font-size="16" text-anchor="middle">sample 2</text>
+  <text x="792" y="128" fill="#dbe4f0" font-size="16" text-anchor="middle">sample 3</text>
+  <text x="998" y="128" fill="#dbe4f0" font-size="16" text-anchor="middle">sample 4</text>
+  <text x="44" y="176" fill="#f8fafc" font-size="19" font-weight="700">1 voice</text>
+  <text x="44" y="201" fill="#a9b6c9" font-size="16">one number a step</text>
+  <rect x="300" y="152" width="44" height="44" rx="8" fill="#2d1a12" stroke="#e76624" stroke-width="2"/>
+  <text x="322" y="180" fill="#f8fafc" font-size="16" font-weight="700" text-anchor="middle">1</text>
+  <path d="M 350 174 H 482" fill="none" stroke="#4a5b75" stroke-width="2" stroke-dasharray="3 6"/>
+  <text x="416" y="166" fill="#a9b6c9" font-size="15" text-anchor="middle">waits</text>
+  <rect x="506" y="152" width="44" height="44" rx="8" fill="#2d1a12" stroke="#e76624" stroke-width="2"/>
+  <text x="528" y="180" fill="#f8fafc" font-size="16" font-weight="700" text-anchor="middle">1</text>
+  <path d="M 556 174 H 688" fill="none" stroke="#4a5b75" stroke-width="2" stroke-dasharray="3 6"/>
+  <text x="622" y="166" fill="#a9b6c9" font-size="15" text-anchor="middle">waits</text>
+  <rect x="712" y="152" width="44" height="44" rx="8" fill="#2d1a12" stroke="#e76624" stroke-width="2"/>
+  <text x="734" y="180" fill="#f8fafc" font-size="16" font-weight="700" text-anchor="middle">1</text>
+  <path d="M 762 174 H 894" fill="none" stroke="#4a5b75" stroke-width="2" stroke-dasharray="3 6"/>
+  <text x="828" y="166" fill="#a9b6c9" font-size="15" text-anchor="middle">waits</text>
+  <rect x="918" y="152" width="44" height="44" rx="8" fill="#2d1a12" stroke="#e76624" stroke-width="2"/>
+  <text x="940" y="180" fill="#f8fafc" font-size="16" font-weight="700" text-anchor="middle">1</text>
+  <path d="M 968 174 H 1100" fill="none" stroke="#4a5b75" stroke-width="2" stroke-dasharray="3 6"/>
+  <text x="1034" y="166" fill="#a9b6c9" font-size="15" text-anchor="middle">waits</text>
+  <text x="44" y="272" fill="#f8fafc" font-size="19" font-weight="700">4 voices</text>
+  <text x="44" y="297" fill="#a9b6c9" font-size="16">one vector a step</text>
+  <rect x="300" y="232" width="44" height="92" rx="8" fill="#1a2233" stroke="#4a5b75" stroke-width="1.5"/>
+  <rect x="306" y="238" width="32" height="18" rx="4" fill="#e76624"/>
+  <text x="322" y="252" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">1</text>
+  <rect x="306" y="258.5" width="32" height="18" rx="4" fill="#338ced"/>
+  <text x="322" y="272.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">2</text>
+  <rect x="306" y="279" width="32" height="18" rx="4" fill="#00a888"/>
+  <text x="322" y="293" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">3</text>
+  <rect x="306" y="299.5" width="32" height="18" rx="4" fill="#9a7ce8"/>
+  <text x="322" y="313.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">4</text>
+  <path d="M 350 278 H 482" fill="none" stroke="#4a5b75" stroke-width="2" stroke-dasharray="3 6"/>
+  <text x="416" y="270" fill="#a9b6c9" font-size="15" text-anchor="middle">waits</text>
+  <rect x="506" y="232" width="44" height="92" rx="8" fill="#1a2233" stroke="#4a5b75" stroke-width="1.5"/>
+  <rect x="512" y="238" width="32" height="18" rx="4" fill="#e76624"/>
+  <text x="528" y="252" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">1</text>
+  <rect x="512" y="258.5" width="32" height="18" rx="4" fill="#338ced"/>
+  <text x="528" y="272.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">2</text>
+  <rect x="512" y="279" width="32" height="18" rx="4" fill="#00a888"/>
+  <text x="528" y="293" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">3</text>
+  <rect x="512" y="299.5" width="32" height="18" rx="4" fill="#9a7ce8"/>
+  <text x="528" y="313.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">4</text>
+  <path d="M 556 278 H 688" fill="none" stroke="#4a5b75" stroke-width="2" stroke-dasharray="3 6"/>
+  <text x="622" y="270" fill="#a9b6c9" font-size="15" text-anchor="middle">waits</text>
+  <rect x="712" y="232" width="44" height="92" rx="8" fill="#1a2233" stroke="#4a5b75" stroke-width="1.5"/>
+  <rect x="718" y="238" width="32" height="18" rx="4" fill="#e76624"/>
+  <text x="734" y="252" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">1</text>
+  <rect x="718" y="258.5" width="32" height="18" rx="4" fill="#338ced"/>
+  <text x="734" y="272.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">2</text>
+  <rect x="718" y="279" width="32" height="18" rx="4" fill="#00a888"/>
+  <text x="734" y="293" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">3</text>
+  <rect x="718" y="299.5" width="32" height="18" rx="4" fill="#9a7ce8"/>
+  <text x="734" y="313.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">4</text>
+  <path d="M 762 278 H 894" fill="none" stroke="#4a5b75" stroke-width="2" stroke-dasharray="3 6"/>
+  <text x="828" y="270" fill="#a9b6c9" font-size="15" text-anchor="middle">waits</text>
+  <rect x="918" y="232" width="44" height="92" rx="8" fill="#1a2233" stroke="#4a5b75" stroke-width="1.5"/>
+  <rect x="924" y="238" width="32" height="18" rx="4" fill="#e76624"/>
+  <text x="940" y="252" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">1</text>
+  <rect x="924" y="258.5" width="32" height="18" rx="4" fill="#338ced"/>
+  <text x="940" y="272.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">2</text>
+  <rect x="924" y="279" width="32" height="18" rx="4" fill="#00a888"/>
+  <text x="940" y="293" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">3</text>
+  <rect x="924" y="299.5" width="32" height="18" rx="4" fill="#9a7ce8"/>
+  <text x="940" y="313.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">4</text>
+  <path d="M 968 278 H 1100" fill="none" stroke="#4a5b75" stroke-width="2" stroke-dasharray="3 6"/>
+  <text x="1034" y="270" fill="#a9b6c9" font-size="15" text-anchor="middle">waits</text>
+  <text x="44" y="396" fill="#f8fafc" font-size="19" font-weight="700">8 voices</text>
+  <text x="44" y="421" fill="#a9b6c9" font-size="16">two vectors side by side</text>
+  <rect x="300" y="356" width="44" height="92" rx="8" fill="#1a2233" stroke="#4a5b75" stroke-width="1.5"/>
+  <rect x="306" y="362" width="32" height="18" rx="4" fill="#e76624"/>
+  <text x="322" y="376" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">1</text>
+  <rect x="306" y="382.5" width="32" height="18" rx="4" fill="#338ced"/>
+  <text x="322" y="396.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">2</text>
+  <rect x="306" y="403" width="32" height="18" rx="4" fill="#00a888"/>
+  <text x="322" y="417" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">3</text>
+  <rect x="306" y="423.5" width="32" height="18" rx="4" fill="#9a7ce8"/>
+  <text x="322" y="437.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">4</text>
+  <rect x="350" y="356" width="44" height="92" rx="8" fill="#1a2233" stroke="#4a5b75" stroke-width="1.5"/>
+  <rect x="356" y="362" width="32" height="18" rx="4" fill="#e76624"/>
+  <text x="372" y="376" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">5</text>
+  <rect x="356" y="382.5" width="32" height="18" rx="4" fill="#338ced"/>
+  <text x="372" y="396.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">6</text>
+  <rect x="356" y="403" width="32" height="18" rx="4" fill="#00a888"/>
+  <text x="372" y="417" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">7</text>
+  <rect x="356" y="423.5" width="32" height="18" rx="4" fill="#9a7ce8"/>
+  <text x="372" y="437.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">8</text>
+  <path d="M 402 402 H 482" fill="none" stroke="#4a5b75" stroke-width="2" stroke-dasharray="3 6"/>
+  <rect x="506" y="356" width="44" height="92" rx="8" fill="#1a2233" stroke="#4a5b75" stroke-width="1.5"/>
+  <rect x="512" y="362" width="32" height="18" rx="4" fill="#e76624"/>
+  <text x="528" y="376" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">1</text>
+  <rect x="512" y="382.5" width="32" height="18" rx="4" fill="#338ced"/>
+  <text x="528" y="396.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">2</text>
+  <rect x="512" y="403" width="32" height="18" rx="4" fill="#00a888"/>
+  <text x="528" y="417" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">3</text>
+  <rect x="512" y="423.5" width="32" height="18" rx="4" fill="#9a7ce8"/>
+  <text x="528" y="437.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">4</text>
+  <rect x="556" y="356" width="44" height="92" rx="8" fill="#1a2233" stroke="#4a5b75" stroke-width="1.5"/>
+  <rect x="562" y="362" width="32" height="18" rx="4" fill="#e76624"/>
+  <text x="578" y="376" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">5</text>
+  <rect x="562" y="382.5" width="32" height="18" rx="4" fill="#338ced"/>
+  <text x="578" y="396.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">6</text>
+  <rect x="562" y="403" width="32" height="18" rx="4" fill="#00a888"/>
+  <text x="578" y="417" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">7</text>
+  <rect x="562" y="423.5" width="32" height="18" rx="4" fill="#9a7ce8"/>
+  <text x="578" y="437.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">8</text>
+  <path d="M 608 402 H 688" fill="none" stroke="#4a5b75" stroke-width="2" stroke-dasharray="3 6"/>
+  <rect x="712" y="356" width="44" height="92" rx="8" fill="#1a2233" stroke="#4a5b75" stroke-width="1.5"/>
+  <rect x="718" y="362" width="32" height="18" rx="4" fill="#e76624"/>
+  <text x="734" y="376" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">1</text>
+  <rect x="718" y="382.5" width="32" height="18" rx="4" fill="#338ced"/>
+  <text x="734" y="396.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">2</text>
+  <rect x="718" y="403" width="32" height="18" rx="4" fill="#00a888"/>
+  <text x="734" y="417" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">3</text>
+  <rect x="718" y="423.5" width="32" height="18" rx="4" fill="#9a7ce8"/>
+  <text x="734" y="437.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">4</text>
+  <rect x="762" y="356" width="44" height="92" rx="8" fill="#1a2233" stroke="#4a5b75" stroke-width="1.5"/>
+  <rect x="768" y="362" width="32" height="18" rx="4" fill="#e76624"/>
+  <text x="784" y="376" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">5</text>
+  <rect x="768" y="382.5" width="32" height="18" rx="4" fill="#338ced"/>
+  <text x="784" y="396.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">6</text>
+  <rect x="768" y="403" width="32" height="18" rx="4" fill="#00a888"/>
+  <text x="784" y="417" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">7</text>
+  <rect x="768" y="423.5" width="32" height="18" rx="4" fill="#9a7ce8"/>
+  <text x="784" y="437.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">8</text>
+  <path d="M 814 402 H 894" fill="none" stroke="#4a5b75" stroke-width="2" stroke-dasharray="3 6"/>
+  <rect x="918" y="356" width="44" height="92" rx="8" fill="#1a2233" stroke="#4a5b75" stroke-width="1.5"/>
+  <rect x="924" y="362" width="32" height="18" rx="4" fill="#e76624"/>
+  <text x="940" y="376" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">1</text>
+  <rect x="924" y="382.5" width="32" height="18" rx="4" fill="#338ced"/>
+  <text x="940" y="396.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">2</text>
+  <rect x="924" y="403" width="32" height="18" rx="4" fill="#00a888"/>
+  <text x="940" y="417" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">3</text>
+  <rect x="924" y="423.5" width="32" height="18" rx="4" fill="#9a7ce8"/>
+  <text x="940" y="437.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">4</text>
+  <rect x="968" y="356" width="44" height="92" rx="8" fill="#1a2233" stroke="#4a5b75" stroke-width="1.5"/>
+  <rect x="974" y="362" width="32" height="18" rx="4" fill="#e76624"/>
+  <text x="990" y="376" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">5</text>
+  <rect x="974" y="382.5" width="32" height="18" rx="4" fill="#338ced"/>
+  <text x="990" y="396.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">6</text>
+  <rect x="974" y="403" width="32" height="18" rx="4" fill="#00a888"/>
+  <text x="990" y="417" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">7</text>
+  <rect x="974" y="423.5" width="32" height="18" rx="4" fill="#9a7ce8"/>
+  <text x="990" y="437.5" fill="#0b101b" font-size="14" font-weight="700" text-anchor="middle">8</text>
+  <path d="M 1020 402 H 1100" fill="none" stroke="#4a5b75" stroke-width="2" stroke-dasharray="3 6"/>
+  <rect x="44" y="484" width="1112" height="2" rx="0" fill="#1e293b" stroke="#1e293b" stroke-width="0"/>
+  <text x="44" y="524" fill="#dbe4f0" font-size="17">Every voice has settings and a memory of its own.</text>
+  <text x="44" y="552" fill="#dbe4f0" font-size="17">Voice 3 gives the same bits alone, beside three others and beside fifteen: each lane takes the same steps in the same order.</text>
+  <text x="44" y="596" fill="#a9b6c9" font-size="16">The comb needs an output that is a whole delay old. With a delay of 4 samples or more it does four samples of each voice at once.</text>
+</svg>

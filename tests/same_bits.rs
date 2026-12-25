@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
+
+//! The fast form against the plain one, whole blocks against cut ones, many voices against one, frames against planes: always by bits.
+
+mod common;
+use common::*;
+use dspr::design::{Coefficients, OnePoleCoefficients};
+use dspr::{Biquad, Comb, Curve, Effect, Envelope, OnePole, Voices, Width};
+
+/// An effect with any settings: five numbers for each voice.
+trait Case {
+    type E<const N: usize>: Effect<N> + Clone
+    where
+        Voices: Width<N>;
+    fn new<const N: usize>() -> Self::E<N>
+    where
+        Voices: Width<N>;
+    fn set<const N: usize>(effect: &mut Self::E<N>, voice: usize, s: [f32; 5])
+    where
+        Voices: Width<N>;
+}
+
+struct Biquads;
+impl Case for Biquads {
+    type E<const N: usize>
+        = Biquad<N>
+    where
+        Voices: Width<N>;
+    fn new<const N: usize>() -> Biquad<N>
+    where
+        Voices: Width<N>,
+    {
+        Biquad::new(Coefficients::THROUGH)
+    }
+    fn set<const N: usize>(e: &mut Biquad<N>, voice: usize, [b0, b1, b2, a1, a2]: [f32; 5])
+    where
+        Voices: Width<N>,
+    {
+        e.set(voice, Coefficients { b0, b1, b2, a1, a2: a2 * 0.7 });
+    }
+}
+
+struct OnePoles;
+impl Case for OnePoles {
+    type E<const N: usize>
+        = OnePole<N>
+    where
+        Voices: Width<N>;
+    fn new<const N: usize>() -> OnePole<N>
+    where
+        Voices: Width<N>,
+    {
+        OnePole::new(OnePoleCoefficients { a: 1.0, b: 0.0 })
+    }
+    fn set<const N: usize>(e: &mut OnePole<N>, voice: usize, [a, b, ..]: [f32; 5])
+    where
+        Voices: Width<N>,
+    {
+        e.set(voice, OnePoleCoefficients { a, b });
+    }
+}
+
+struct Envelopes;
+impl Case for Envelopes {
+    type E<const N: usize>
+        = Envelope<N>
+    where
+        Voices: Width<N>;
+    fn new<const N: usize>() -> Envelope<N>
+    where
+        Voices: Width<N>,
+    {
+        Envelope::new(48000.0, 0.0, 0.0)
+    }
+    fn set<const N: usize>(e: &mut Envelope<N>, voice: usize, [attack, release, ..]: [f32; 5])
+    where
+        Voices: Width<N>,
+    {
+        e.set(voice, 48000.0, attack as f64 * 0.01, release as f64 * 0.01);
+    }
+}
+
+struct Combs;
+impl Case for Combs {
+    type E<const N: usize>
+        = Comb<N>
+    where
+        Voices: Width<N>;
+    fn new<const N: usize>() -> Comb<N>
+    where
+        Voices: Width<N>,
+    {
+        Comb::new(700, 1.0, 0.0)
+    }
+    fn set<const N: usize>(e: &mut Comb<N>, voice: usize, [delay, feedback, short, ..]: [f32; 5])
+    where
+        Voices: Width<N>,
+    {
+        // Half of the delays are short, where the next output needs a sample of the same group.
+        e.set(voice, if short > 0.0 { delay.abs() * 8.0 } else { delay.abs() * 1100.0 }, feedback);
+    }
+}
+
+fn length(r: &mut Random) -> usize {
+    match r.below(4) {
+        0 => r.below(18),
+        1 => 64 + r.below(3),
+        2 => 1 + r.below(300),
+        _ => 1 + r.below(4096),
+    }
+}
+
+fn check<C: Case, const N: usize>()
+where
+    Voices: Width<N>,
+{
+    for round in 0..120 {
+        let kind = round % KINDS;
+        let mut r = Random(1000 + round as u64);
+        let (mut fast, mut alone): (C::E<N>, Vec<C::E<1>>) = (C::new(), (0..N).map(|_| C::new::<1>()).collect());
+        let (mut plain, mut cut, mut planar) = (fast.clone(), fast.clone(), fast.clone());
+        for part in 0..4 {
+            if part == 3 {
+                fast.reset();
+                plain = C::new();
+                cut = C::new();
+                planar.reset();
+                alone.iter_mut().for_each(Effect::<1>::reset);
+            }
+            for (v, alone) in alone.iter_mut().enumerate() {
+                let s = std::array::from_fn(|_| {
+                    let kind = if r.below(2) == 0 { 0 } else { kind };
+                    r.value(kind)
+                });
+                for e in [&mut fast, &mut plain, &mut cut, &mut planar] {
+                    C::set(e, v, s);
+                }
+                C::set::<1>(alone, 0, s);
+            }
+            let length = length(&mut r);
+            let input: Vec<[f32; N]> = r.block(kind, length);
+
+            let mut a = input.clone();
+            fast.process(&mut a);
+            let mut b = input.clone();
+            plain.process_plain(&mut b);
+            assert_same("fast and plain", &a, &b);
+
+            let (mut b, mut at) = (input.clone(), 0);
+            while at < length {
+                let end = length.min(at + r.below(40));
+                cut.process(&mut b[at..end]);
+                at = end;
+            }
+            assert_same("whole and cut", &a, &b);
+
+            let mut planes: [Vec<f32>; N] = std::array::from_fn(|v| input.iter().map(|frame| frame[v]).collect());
+            planar.process_planar(planes.each_mut().map(|p| p.as_mut_slice()));
+            let b: Vec<[f32; N]> = (0..length).map(|n| std::array::from_fn(|v| planes[v][n])).collect();
+            assert_same("frames and planes", &a, &b);
+
+            for v in 0..N {
+                let mut b: Vec<[f32; 1]> = input.iter().map(|frame| [frame[v]]).collect();
+                Effect::<1>::process(&mut alone[v], &mut b);
+                let a: Vec<[f32; 1]> = a.iter().map(|frame| [frame[v]]).collect();
+                assert_same("beside others and alone", &a, &b);
+            }
+        }
+    }
+}
+
+fn check_all<C: Case>() {
+    check::<C, 1>();
+    check::<C, 2>();
+    check::<C, 4>();
+    check::<C, 8>();
+    check::<C, 16>();
+}
+
+#[test]
+fn biquad() {
+    check_all::<Biquads>();
+}
+#[test]
+fn one_pole() {
+    check_all::<OnePoles>();
+}
+#[test]
+fn envelope() {
+    check_all::<Envelopes>();
+}
+#[test]
+fn comb() {
+    check_all::<Combs>();
+}
+
+/// Every length once, so that no ending of a block is missed.
+#[test]
+fn every_length_to_4096() {
+    let mut r = Random(77);
+    let input: Vec<[f32; 4]> = r.block(0, 4096);
+    let low = dspr::design::low_pass(48000.0, 700.0, 2.0);
+    let (biquad, comb) = (Biquad::<4>::new(low), Comb::<4>::new(100, 6.5, 0.5));
+    let mut whole = (input.clone(), input.clone());
+    biquad.clone().process_plain(&mut whole.0);
+    comb.clone().process_plain(&mut whole.1);
+    for length in 0..=4096 {
+        let mut part = (input[..length].to_vec(), input[..length].to_vec());
+        biquad.clone().process(&mut part.0);
+        comb.clone().process(&mut part.1);
+        assert_same("biquad", &part.0, &whole.0[..length]);
+        assert_same("comb", &part.1, &whole.1[..length]);
+    }
+}
+
+#[test]
+fn curve() {
+    let mut r = Random(5);
+    for round in 0..600 {
+        // Up to 20 points; steps between them from tiny to large; control points anywhere.
+        let points = 1 + r.below(20);
+        let mut x = r.unit() * 100.0;
+        let points: Vec<[f32; 2]> = (0..points)
+            .map(|_| {
+                x += x.abs() * 1e-6 + r.unit().abs() * [1e-7, 1e-3, 1.0, 50.0][r.below(4)] + 1e-9;
+                [x, r.value(round % 2 * 2)]
+            })
+            .collect();
+        let controls: Vec<[f32; 2]> = points
+            .windows(2)
+            .map(|two| {
+                let at = if r.below(4) == 0 { r.unit() * 3.0 } else { r.unit().abs() };
+                [two[0][0] + at * (two[1][0] - two[0][0]), r.value(round % 2 * 2)]
+            })
+            .collect();
+        let curve = Curve::new(&points, &controls).unwrap();
+        let (left, right) = (points[0][0], points[points.len() - 1][0]);
+        let xs: Vec<f32> = (0..r.below(500))
+            .map(|_| match r.below(8) {
+                0 => r.value(5),
+                1 => points[r.below(points.len())][0],
+                2 => f32::from_bits(points[r.below(points.len())][0].to_bits().wrapping_add(r.below(3) as u32).wrapping_sub(1)),
+                _ => left + r.unit().abs() * 1.1 * (right - left),
+            })
+            .collect();
+        let mut fast = xs.clone();
+        curve.read(&mut fast);
+        for (x, y) in xs.iter().zip(fast) {
+            assert!(same(y, curve.read_plain(*x)), "round {round}, x = {x:e}: {y:e} and {:e}", curve.read_plain(*x));
+        }
+    }
+}
