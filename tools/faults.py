@@ -51,10 +51,11 @@ def run():
     return dict(re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (ok|FAILED)", text, re.M))
 
 
+# copyfile gives the copies a new date. With the old one cargo would keep the last fault of an earlier run in its build.
 for part in ("src", "tests", "examples", "docs"):
-    shutil.copytree(HERE / part, COPY / part, dirs_exist_ok=True)
+    shutil.copytree(HERE / part, COPY / part, dirs_exist_ok=True, copy_function=shutil.copyfile)
 for name in ("Cargo.toml", "Cargo.lock", "README.md"):
-    shutil.copy(HERE / name, COPY / name)
+    shutil.copyfile(HERE / name, COPY / name)
 clean = run()
 if set(clean.values()) != {"ok"}:
     sys.exit(f"a test fails without a fault: {clean}")
