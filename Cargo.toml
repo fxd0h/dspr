@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
+
+[package]
+name = "dspr"
+version = "0.0.1"
+edition = "2021"
+rust-version = "1.88"
+authors = ["fxd0h <weimaraner@gmail.com>"]
+license = "GPL-3.0-only"
+description = "Audio filters for 64-bit Arm that do 1, 4 or 8 voices in one call, always with the same bits"
+repository = "https://github.com/fxd0h/dspr"
+keywords = ["audio", "dsp", "filter", "neon", "biquad"]
+categories = ["multimedia::audio"]
+documentation = "https://docs.rs/dspr"
+
+[package.metadata.docs.rs]
+default-target = "aarch64-apple-darwin"
+targets = []
+
+[dependencies]
