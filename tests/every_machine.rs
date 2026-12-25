@@ -3,7 +3,8 @@
 
 //! The results as fixed numbers. They were written down once; every machine must give them again, from both forms.
 
-use dspr::{design, Biquad, Comb, Curve, Effect, Envelope, OnePole};
+use dspr::design::{self, SvfCoefficients};
+use dspr::{pan, Biquad, Comb, Compressor, CompressorSettings, Curve, Delay, Effect, Envelope, Gain, Limiter, Mixer, OnePole, Svf};
 
 /// A hash of all bits (FNV-1a, 64 bits).
 fn hash(values: impl IntoIterator<Item = f32>) -> u64 {
@@ -62,6 +63,45 @@ fn the_bits_are_the_written_ones() {
     let mut read: Vec<f32> = (0..5000).map(|n| n as f32 / 4500.0 - 0.05).collect();
     curve.read(&mut read);
 
+    let mut moving = Vec::new();
+    for n in 1..400 {
+        let (f, q, g) = (n as f64 * 60.0, 0.1 + n as f64 / 40.0, n as f64 / 8.0 - 25.0);
+        for c in [
+            SvfCoefficients::low_pass(48000.0, f, q),
+            SvfCoefficients::high_pass(48000.0, f, q),
+            SvfCoefficients::band_pass(48000.0, f, q),
+            SvfCoefficients::notch(48000.0, f, q),
+            SvfCoefficients::peak(48000.0, f, q, g),
+            SvfCoefficients::low_shelf(48000.0, f, q, g),
+            SvfCoefficients::high_shelf(48000.0, f, q, g),
+        ] {
+            moving.extend([c.g, c.k]);
+            moving.extend(c.mix);
+        }
+        moving.extend(pan(n as f64 / 200.0 - 1.0));
+    }
+    let mut svf = Svf::new(SvfCoefficients::low_pass(48000.0, 200.0, 2.0));
+    svf.move_to(1, SvfCoefficients::low_pass(48000.0, 9000.0, 6.0), 7000);
+    svf.set(2, SvfCoefficients::peak(48000.0, 50.0, 2.0, 9.0));
+    svf.move_to(3, SvfCoefficients::high_shelf(48000.0, 5000.0, 1.0, -9.0), 11);
+    let mut gain = Gain::new(0.7);
+    gain.move_to(2, 0.1, 12345);
+    let mut delay = Delay::new(3000, 100.3);
+    delay.move_to(1, 2222.2, 9999);
+    delay.move_to(3, 1.5, 15000);
+    let settings = CompressorSettings::default();
+    let mut compressor = Compressor::new(48000.0, settings);
+    compressor.set(1, 48000.0, CompressorSettings { ratio: f64::INFINITY, knee: 0.0, attack: 0.0, ..settings });
+    compressor.set(2, 44100.0, CompressorSettings { threshold: -60.0, makeup: 20.0, ..settings });
+    let mut limiter = Limiter::new(48000.0, -6.0, 0.0015, 0.1);
+    limiter.set(1, 48000.0, -20.0, 0.01);
+    let mut mixer = Mixer::new(pan(-0.3));
+    mixer.move_to(1, pan(0.8), 5000);
+    let mut sums = [vec![[0.25f32; 2]; 20000], vec![[0.25f32; 2]; 20000]];
+    mixer.clone().add(&sound(), &mut sums[0]);
+    mixer.add_plain(&sound(), &mut sums[1]);
+    assert_eq!(sums[0], sums[1]);
+
     let found = [
         ("design", hash(filters)),
         ("biquad", both(biquad)),
@@ -69,6 +109,13 @@ fn the_bits_are_the_written_ones() {
         ("envelope", both(Envelope::new(48000.0, 0.001, 0.02))),
         ("comb", both(comb)),
         ("curve", hash(read)),
+        ("svf design", hash(moving)),
+        ("svf", both(svf)),
+        ("gain", both(gain)),
+        ("delay", both(delay)),
+        ("compressor", both(compressor)),
+        ("limiter", both(limiter)),
+        ("mixer", hash(sums[0].iter().flatten().copied())),
     ];
     let written = [
         ("design", 0x6472d09c3197ab1e),
@@ -77,6 +124,13 @@ fn the_bits_are_the_written_ones() {
         ("envelope", 0xcaa33193d9a5158b),
         ("comb", 0x3375a0b553d7b4bd),
         ("curve", 0xc5a8418ebfe11bef),
+        ("svf design", 0xfdbc3c22bdf8ce4c),
+        ("svf", 0x236ca36c564da250),
+        ("gain", 0x3c14757ac5395eeb),
+        ("delay", 0xdbfaa63a8b91de88),
+        ("compressor", 0x61c996774d558288),
+        ("limiter", 0xd61c99eb12edee0e),
+        ("mixer", 0x78c9de23158be749),
     ];
     for (f, w) in found.iter().zip(written) {
         println!("{:<10} {:#018x} {}", f.0, f.1, if f.1 == w.1 { "as written" } else { "NOT as written" });

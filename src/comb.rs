@@ -73,9 +73,10 @@ where
         self.feedback[voice] = feedback;
     }
 
-    /// The formulas for one voice and a few samples, `at` being where the first goes.
+    /// The formulas for one voice and a few samples, `at` being where the first goes. `FMA` says that the processor surely has the instruction.
     #[inline(always)]
-    fn plain(&mut self, v: usize, mut at: usize, block: &mut [[f32; N]]) {
+    fn plain<const FMA: bool>(&mut self, v: usize, mut at: usize, block: &mut [[f32; N]]) {
+        let fused = |p: f32, q: f32, r: f32| if FMA { p.mul_add(q, r) } else { fused(p, q, r) };
         let ring = &mut self.rings[v * self.length..][..self.length];
         let last = self.length - 1;
         for frame in block {
@@ -129,7 +130,7 @@ where
                         y.store(&mut frame[first..][..4]);
                     }
                     for v in (0..4).filter(|v| left[*v]) {
-                        comb.plain(first + v, comb.at, four);
+                        comb.plain::<true>(first + v, comb.at, four);
                     }
                 }
             } else {
@@ -140,7 +141,7 @@ where
                             y.store(&mut x);
                             four.iter_mut().zip(x).for_each(|(frame, y)| frame[v] = y);
                         }
-                        None => comb.plain(v, comb.at, four),
+                        None => comb.plain::<true>(v, comb.at, four),
                     }
                 }
             }
@@ -165,7 +166,7 @@ where
     #[inline]
     fn process_plain(&mut self, block: &mut [[f32; N]]) {
         for v in 0..N {
-            self.plain(v, self.at, block);
+            self.plain::<false>(v, self.at, block);
         }
         self.at = (self.at + block.len()) & (self.length - 1);
     }

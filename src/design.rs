@@ -32,6 +32,7 @@ pub const FLAT: f64 = FRAC_1_SQRT_2;
 
 /// The five numbers of a second-order filter: `y[n] = b0 x[n] + b1 x[n-1] + b2 x[n-2] - a1 y[n-1] - a2 y[n-2]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct Coefficients {
     /// Part of the input.
     pub b0: f32,
@@ -160,8 +161,68 @@ fn shelf(Terms { cos, alpha, .. }: Terms, gain: f64, side: f64) -> Coefficients 
     )
 }
 
+/// Settings of the state-variable filter [`Svf`](crate::Svf), after Andrew Simper, "Solving the continuous SVF equations using trapezoidal
+/// integration and equivalent currents" (Cytomic, 2013). The levels are those of the biquad with the same name; the
+/// numbers keep their precision at low frequencies too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct SvfCoefficients {
+    /// Tangent of half the angle that the frequency goes through in a sample.
+    pub g: f32,
+    /// 1 / q.
+    pub k: f32,
+    /// Parts of the input, of the band and of the low output that make the result.
+    pub mix: [f32; 3],
+}
+
+impl SvfCoefficients {
+    fn new(rate: f64, freq: f64, bend: f64, k: f64, mix: [f64; 3]) -> SvfCoefficients {
+        let w = PI * limited(freq / rate, 1e-6, 0.4999);
+        SvfCoefficients { g: (sin(w) / cos(w) * bend) as f32, k: k as f32, mix: mix.map(|m| m as f32) }
+    }
+
+    /// Keeps what is below `freq`.
+    pub fn low_pass(rate: f64, freq: f64, q: f64) -> SvfCoefficients {
+        SvfCoefficients::new(rate, freq, 1.0, 1.0 / limited(q, 0.001, 1000.0), [0.0, 0.0, 1.0])
+    }
+    /// Keeps what is above `freq`.
+    pub fn high_pass(rate: f64, freq: f64, q: f64) -> SvfCoefficients {
+        let k = 1.0 / limited(q, 0.001, 1000.0);
+        SvfCoefficients::new(rate, freq, 1.0, k, [1.0, -k, -1.0])
+    }
+    /// Keeps what is near `freq`, at its own level there.
+    pub fn band_pass(rate: f64, freq: f64, q: f64) -> SvfCoefficients {
+        let k = 1.0 / limited(q, 0.001, 1000.0);
+        SvfCoefficients::new(rate, freq, 1.0, k, [0.0, k, 0.0])
+    }
+    /// Takes `freq` out.
+    pub fn notch(rate: f64, freq: f64, q: f64) -> SvfCoefficients {
+        let k = 1.0 / limited(q, 0.001, 1000.0);
+        SvfCoefficients::new(rate, freq, 1.0, k, [1.0, -k, 0.0])
+    }
+    /// Raises or lowers what is near `freq` by `gain`.
+    pub fn peak(rate: f64, freq: f64, q: f64, gain: f64) -> SvfCoefficients {
+        let a = amplitude(gain);
+        let k = 1.0 / (limited(q, 0.001, 1000.0) * a);
+        SvfCoefficients::new(rate, freq, 1.0, k, [1.0, k * (a * a - 1.0), 0.0])
+    }
+    /// Raises or lowers what is below `freq` by `gain`.
+    pub fn low_shelf(rate: f64, freq: f64, q: f64, gain: f64) -> SvfCoefficients {
+        let a = amplitude(gain);
+        let k = 1.0 / limited(q, 0.001, 1000.0);
+        SvfCoefficients::new(rate, freq, 1.0 / a.sqrt(), k, [1.0, k * (a - 1.0), a * a - 1.0])
+    }
+    /// Raises or lowers what is above `freq` by `gain`.
+    pub fn high_shelf(rate: f64, freq: f64, q: f64, gain: f64) -> SvfCoefficients {
+        let a = amplitude(gain);
+        let k = 1.0 / limited(q, 0.001, 1000.0);
+        SvfCoefficients::new(rate, freq, a.sqrt(), k, [a * a, k * (1.0 - a) * a, 1.0 - a * a])
+    }
+}
+
 /// The two numbers of a one-pole filter: `y[n] = a x[n] - b y[n-1]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
 pub struct OnePoleCoefficients {
     /// Part of the input.
     pub a: f32,

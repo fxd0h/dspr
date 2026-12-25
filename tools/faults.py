@@ -5,6 +5,7 @@
 The sources are not changed; the copy lies in the target folder. A test that no fault makes fail is reported too."""
 import os
 import pathlib
+import platform
 import re
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent.parent
 TARGET = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", HERE / "target"))
 COPY = TARGET / "faults" / "copy"
+ARM = platform.machine().lower() in ("arm64", "aarch64")
 # File, old text (its first place), new text, tests that must fail.
 FAULTS = [
     ("biquad.rs", "let y = m1.fused(y1, m2.fused(y2, w));", "let y = m2.fused(y2, m1.fused(y1, w));", ["biquad", "every_length_to_4096"]),
@@ -38,13 +40,35 @@ FAULTS = [
     ("design.rs", "limited(freq / rate, 1e-4, 0.4999)", "limited(freq / rate, 1e-9, 0.6)", ["strange_settings_give_filters_that_do_not_grow"]),
     ("design.rs", "rise: 2.0 * half * half", "rise: (1.0 - cos(w)) as f32 as f64 * 1.02", ["low_frequencies_miss_by_no_more_than_documented"]),
     ("design.rs", "let pole = exp(-angle(rate, freq)) as f32;", "let pole = exp(-angle(rate, freq * 1.01)) as f32;", ["one_pole_halves_its_steady_level_when_it_should"]),
+    ("ramp.rs", "const REST: f32 = -0.0;", "const REST: f32 = 0.0;", ["gain"]),
+    ("ramp.rs", "count = count.min(self.left[voice] as usize - 1);", "count = count.min(self.left[voice] as usize);", ["svf", "gain", "mixer"]),
+    ("ramp.rs", "(to - self.now[k][voice]) / samples as f32", "(to - self.now[k][voice]) / (samples + 1) as f32", ["gain_and_mixer_do_what_they_say"]),
+    ("svf.rs", "a3.fused(v3, a2.fused(*s1, *s2))", "a2.fused(*s1, a3.fused(v3, *s2))", ["svf", "the_bits_are_the_written_ones"]),
+    ("svf.rs", "*s1 = two.fused(v1, zero.sub(*s1));", "*s1 = v1;", ["svf"]),
+    ("svf.rs", "set.now.iter_mut().zip([g, k, m0, m1, m2]).for_each(|(to, v)| v.store(to));", "", ["svf"]),
+    ("design.rs", "sin(w) / cos(w) * bend", "w * bend", ["svf_designs_have_the_levels_of_their_analogue_filters"]),
+    ("design.rs", "let w = PI * limited(freq / rate, 1e-6, 0.4999);", "let w = PI * limited(freq / rate, 1e-3, 0.4999);", ["svf_designs_have_the_levels_of_their_analogue_filters"]),
+    ("gain.rs", "[cos(angle) as f32, sin(angle) as f32]", "[1.0 - (angle / 1.5707963) as f32, sin(angle) as f32]", ["gain_and_mixer_do_what_they_say"]),
+    ("gain.rs", "part[v] += part[v + half];", "part[v] = part[v] + part[v + half] + 0.0 * part[0];", ["mixer"]),
+    ("delay.rs", "if at < GUARD {", "if at < GUARD - 5 {", ["delay"]),
+    ("delay.rs", "        self.length - 6\n", "        self.length - 5\n", ["delay_is_exact_at_whole_samples_and_close_between"]),
+    ("delay.rs", "let c1 = L::splat(0.5).mul(c.sub(a));", "let c1 = L::splat(0.5).mul(c.sub(b));", ["delay", "delay_is_exact_at_whole_samples_and_close_between"]),
+    ("compressor.rs", "let t = width.pick_ge(t, t, width);", "", ["compressor", "compressor_follows_its_curve"]),
+    ("compressor.rs", "octaves(knee) / 2.0", "octaves(knee)", ["compressor_follows_its_curve"]),
+    ("limiter.rs", "least = min(least, need);", "least = need;", ["limiter", "limiter_holds_its_ceiling_and_leaves_quiet_sound_alone"]),
+    ("limiter.rs", "let y = y.pick_ge(ceiling, ceiling, y);", "", ["limiter"]),
+    ("limiter.rs", "*part = [(length - i) as f32; N]", "*part = [length as f32; N]", ["limiter_holds_its_ceiling_and_leaves_quiet_sound_alone"]),
+    ("lanes.rs", "const EXP_LAST: f32 = EXP_TERMS[5];", "const EXP_LAST: f32 = 0.0;", ["logarithm_and_power_are_close_and_the_same_in_both_forms"]),
+    ("lanes.rs", "vdupq_n_s32(super::ROOT_HALF)", "vdupq_n_s32(0x3F80_0000)", ["logarithm_and_power_are_close_and_the_same_in_both_forms"]) if ARM else None,
+    ("c_api.rs", "voice < N && self.0.take", "self.0.take", ["c_gives_the_bits_of_rust"]),
     ("effect.rs", "let mut part = [[0.0; N]; PART];", "let mut part = vec![[0.0; N]; PART];", ["processing_does_not_allocate"]),
 ]
+FAULTS = [fault for fault in FAULTS if fault]
 
 
 def run():
     env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET / "faults" / "target"))
-    r = subprocess.run([os.environ.get("CARGO", "cargo"), "test", "--no-fail-fast", "--lib", "--tests"], cwd=COPY, env=env, capture_output=True, text=True)
+    r = subprocess.run([os.environ.get("CARGO", "cargo"), "test", "--no-fail-fast", "--lib", "--tests", "--features", "c-api"], cwd=COPY, env=env, capture_output=True, text=True)
     text = r.stdout + r.stderr
     if "could not compile" in text or "test result" not in text:
         sys.exit("does not build:\n" + text[-3000:])
@@ -52,7 +76,7 @@ def run():
 
 
 # copyfile gives the copies a new date. With the old one cargo would keep the last fault of an earlier run in its build.
-for part in ("src", "tests", "examples", "docs"):
+for part in ("src", "tests", "examples", "benches", "docs"):
     shutil.copytree(HERE / part, COPY / part, dirs_exist_ok=True, copy_function=shutil.copyfile)
 for name in ("Cargo.toml", "Cargo.lock", "README.md"):
     shutil.copyfile(HERE / name, COPY / name)

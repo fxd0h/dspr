@@ -9,6 +9,7 @@ pub trait Lanes: Copy {
     /// Takes the first values of `from`.
     fn load(from: &[f32]) -> Self;
     fn store(self, to: &mut [f32]);
+    fn add(self, other: Self) -> Self;
     fn sub(self, other: Self) -> Self;
     fn mul(self, other: Self) -> Self;
     fn div(self, other: Self) -> Self;
@@ -17,7 +18,18 @@ pub trait Lanes: Copy {
     fn abs(self) -> Self;
     /// `yes` where `self >= other`, else `no`; `no` where one is a NaN.
     fn pick_ge(self, other: Self, yes: Self, no: Self) -> Self;
+    /// The largest whole number that is not above `self`.
+    fn floor(self) -> Self;
+    /// Splits a positive number that is not below 1.2e-38 into `e` and `m` with `self = 2^e m` and m from 0.7071 to 1.4142.
+    fn parts(self) -> (Self, Self);
+    /// `2^self` for a whole number from -126 to 127.
+    fn power(self) -> Self;
+    /// All lanes as one number: lane v is added to lane v + N/2, and so on with the half that is left.
+    fn sum(self) -> f32;
 }
+
+/// The bits of the square root of 1/2.
+const ROOT_HALF: i32 = 0x3F35_04F3;
 
 impl Lanes for f32 {
     #[inline(always)]
@@ -59,6 +71,28 @@ impl Lanes for f32 {
         } else {
             no
         }
+    }
+    #[inline(always)]
+    fn floor(self) -> f32 {
+        f32::floor(self)
+    }
+    #[inline(always)]
+    fn parts(self) -> (f32, f32) {
+        let bits = self.to_bits() as i32;
+        let e = (bits - ROOT_HALF) >> 23;
+        (e as f32, f32::from_bits((bits - (e << 23)) as u32))
+    }
+    #[inline(always)]
+    fn power(self) -> f32 {
+        f32::from_bits(((self as i32 + 127) << 23) as u32)
+    }
+    #[inline(always)]
+    fn sum(self) -> f32 {
+        self
+    }
+    #[inline(always)]
+    fn add(self, other: f32) -> f32 {
+        self + other
     }
 }
 
@@ -103,6 +137,34 @@ impl<L: Lanes, const K: usize> Lanes for [L; K] {
     #[inline(always)]
     fn pick_ge(self, other: Self, yes: Self, no: Self) -> Self {
         core::array::from_fn(|k| self[k].pick_ge(other[k], yes[k], no[k]))
+    }
+    #[inline(always)]
+    fn floor(self) -> Self {
+        core::array::from_fn(|k| self[k].floor())
+    }
+    #[inline(always)]
+    fn parts(self) -> (Self, Self) {
+        let parts = self.map(L::parts);
+        (parts.map(|(e, _)| e), parts.map(|(_, m)| m))
+    }
+    #[inline(always)]
+    fn power(self) -> Self {
+        self.map(L::power)
+    }
+    #[inline(always)]
+    fn sum(mut self) -> f32 {
+        let mut half = K / 2;
+        while half > 0 {
+            for k in 0..half {
+                self[k] = self[k].add(self[k + half]);
+            }
+            half /= 2;
+        }
+        self[0].sum()
+    }
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        core::array::from_fn(|k| self[k].add(other[k]))
     }
 }
 
@@ -155,6 +217,30 @@ mod four {
         fn pick_ge(self, other: F4, yes: F4, no: F4) -> F4 {
             F4(unsafe { vbslq_f32(vcgeq_f32(self.0, other.0), yes.0, no.0) })
         }
+        #[inline(always)]
+        fn floor(self) -> F4 {
+            F4(unsafe { vrndmq_f32(self.0) })
+        }
+        #[inline(always)]
+        fn parts(self) -> (F4, F4) {
+            unsafe {
+                let bits = vreinterpretq_s32_f32(self.0);
+                let e = vshrq_n_s32::<23>(vsubq_s32(bits, vdupq_n_s32(super::ROOT_HALF)));
+                (F4(vcvtq_f32_s32(e)), F4(vreinterpretq_f32_s32(vsubq_s32(bits, vshlq_n_s32::<23>(e)))))
+            }
+        }
+        #[inline(always)]
+        fn power(self) -> F4 {
+            F4(unsafe { vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(self.0), vdupq_n_s32(127)))) })
+        }
+        #[inline(always)]
+        fn sum(self) -> f32 {
+            unsafe { vaddv_f32(vadd_f32(vget_low_f32(self.0), vget_high_f32(self.0))) }
+        }
+        #[inline(always)]
+        fn add(self, other: F4) -> F4 {
+            F4(unsafe { vaddq_f32(self.0, other.0) })
+        }
     }
 
     /// Rows to columns.
@@ -204,6 +290,65 @@ widths! { 1 f32; 2 [f32; 2]; 4 F4; 8 [F4; 2]; 16 [F4; 4]; }
 
 /// The vector for `N` voices.
 pub type V<const N: usize> = <Voices as hidden::Vector<N>>::V;
+
+/// The logarithm to base 2, for numbers that [`Lanes::parts`] takes. With `t = (m - 1) / (m + 1)` it is `e + 2/ln 2 (t + t^3/3 + t^5/5 + ...)`.
+#[inline(always)]
+pub fn log2<L: Lanes>(x: L) -> L {
+    let one = L::splat(1.0);
+    let (e, m) = x.parts();
+    let t = m.sub(one).div(m.add(one));
+    let z = t.mul(t);
+    let s = LOG.iter().fold(L::splat(LOG_LAST), |s, k| s.fused(z, L::splat(*k)));
+    s.fused(t, e)
+}
+
+/// 2^x, limited to x from -126 to 126. The Taylor series for the part behind the point.
+#[inline(always)]
+pub fn exp2<L: Lanes>(x: L) -> L {
+    let (low, high) = (L::splat(-126.0), L::splat(126.0));
+    let x = x.pick_ge(low, x, low);
+    let x = high.pick_ge(x, x, high);
+    let whole = x.add(L::splat(0.5)).floor();
+    let part = x.sub(whole);
+    let s = EXP.iter().fold(L::splat(EXP_LAST), |s, k| s.fused(part, L::splat(*k)));
+    s.mul(whole.power())
+}
+
+const LOG_LAST: f32 = 2.0 / 9.0 * core::f32::consts::LOG2_E;
+const LOG: [f32; 4] = {
+    let k = 2.0 * core::f64::consts::LOG2_E;
+    [(k / 7.0) as f32, (k / 5.0) as f32, (k / 3.0) as f32, k as f32]
+};
+const EXP_LAST: f32 = EXP_TERMS[5];
+const EXP: [f32; 6] = [EXP_TERMS[4], EXP_TERMS[3], EXP_TERMS[2], EXP_TERMS[1], EXP_TERMS[0], 1.0];
+/// (ln 2)^k / k! for k from 1 to 6.
+const EXP_TERMS: [f32; 6] = {
+    let (mut terms, mut term, mut k) = ([0.0; 6], 1.0, 0);
+    while k < 6 {
+        term *= core::f64::consts::LN_2 / (k + 1) as f64;
+        terms[k] = term as f32;
+        k += 1;
+    }
+    terms
+};
+
+/// [`log2`] for one number, with nothing that the plain forms may not use.
+pub fn log2_plain(x: f32) -> f32 {
+    let (e, m) = x.parts();
+    let t = (m - 1.0) / (m + 1.0);
+    let z = t * t;
+    let s = LOG.iter().fold(LOG_LAST, |s, k| fused(s, z, *k));
+    fused(s, t, e)
+}
+
+/// [`exp2`] for one number, with nothing that the plain forms may not use.
+pub fn exp2_plain(x: f32) -> f32 {
+    let x = if x >= -126.0 { x } else { -126.0 };
+    let x = if x <= 126.0 { x } else { 126.0 };
+    let whole = (x + 0.5).floor();
+    let s = EXP.iter().fold(EXP_LAST, |s, k| fused(s, x - whole, *k));
+    s * whole.power()
+}
 
 /// A loop in two forms.
 pub trait Work {
@@ -262,7 +407,25 @@ fn fused_in_steps(p: f32, q: f32, r: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::fused_in_steps;
+    use super::*;
+
+    #[test]
+    fn logarithm_and_power_are_close_and_the_same_in_both_forms() {
+        for n in 0..2_000_000u32 {
+            let x = f32::from_bits(0x0080_0000 + n * 1061);
+            let log = log2_plain(x);
+            assert!((log as f64 - (x as f64).log2()).abs() < 2e-7 * (log.abs() as f64).max(1.0), "log2 {x}: {log}");
+            let mut four = [0.0; 4];
+            log2(F4::load(&[x; 4])).store(&mut four);
+            assert_eq!(four, [log; 4]);
+            let x = n as f32 / 7800.0 - 128.0;
+            let power = exp2_plain(x);
+            assert!((power as f64 / (x as f64).clamp(-126.0, 126.0).exp2() - 1.0).abs() < 4e-7, "2^{x}: {power}");
+            exp2(F4::load(&[x; 4])).store(&mut four);
+            assert_eq!(four, [power; 4]);
+        }
+        assert_eq!([F4::load(&[1.0, 2.0, 4.0, 8.0]).sum(), [1.0f32, 2.0].sum()], [15.0, 3.0]);
+    }
 
     #[test]
     fn fused_in_steps_is_one_rounding() {
