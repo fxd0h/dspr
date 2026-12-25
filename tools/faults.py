@@ -2,7 +2,8 @@
 # Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
 
 """Shows that the tests can fail: puts one fault at a time into a copy of the library and expects the named tests to fail.
-The sources are not changed; the copy lies in the target folder. A test that no fault makes fail is reported too."""
+The sources are not changed; the copy lies in the target folder. Names of files after the
+command limit it to faults in these. A test that no fault makes fail is reported too."""
 import os
 import pathlib
 import platform
@@ -57,9 +58,11 @@ FAULTS = [
     ("compressor.rs", "octaves(knee) / 2.0", "octaves(knee)", ["compressor_follows_its_curve"]),
     ("limiter.rs", "least = min(least, need);", "least = need;", ["limiter", "limiter_holds_its_ceiling_and_leaves_quiet_sound_alone"]),
     ("limiter.rs", "let y = y.pick_ge(ceiling, ceiling, y);", "", ["limiter"]),
-    ("limiter.rs", "*part = [(length - i) as f32; N]", "*part = [length as f32; N]", ["limiter_holds_its_ceiling_and_leaves_quiet_sound_alone"]),
+    ("limiter.rs", "(least, sum) = (one, zero);", "least = one;", ["limiter", "limiter_holds_its_ceiling_and_leaves_quiet_sound_alone"]),
+    ("limiter.rs", "load(&sound[next]).mul(gain)", "load(&sound[next]).mul(r)", ["limiter", "limiter_turns_down_before_the_peak"]),
     ("lanes.rs", "const EXP_LAST: f32 = EXP_TERMS[5];", "const EXP_LAST: f32 = 0.0;", ["logarithm_and_power_are_close_and_the_same_in_both_forms"]),
-    ("lanes.rs", "vdupq_n_s32(super::ROOT_HALF)", "vdupq_n_s32(0x3F80_0000)", ["logarithm_and_power_are_close_and_the_same_in_both_forms"]) if ARM else None,
+    ("lanes.rs", "$dup_i(super::ROOT_HALF)", "$dup_i(0x3F80_0000)", ["logarithm_and_power_are_close_and_the_same_in_both_forms"]) if ARM else None,
+    ("c_api.rs", "            _ => return core::ptr::null_mut(),\n        };", "            _ => Box::new(Of::<_, 1>($effect::<1>::new($($arg),*))),\n        };", ["wrong_calls_do_nothing"]),
     ("c_api.rs", "voice < N && self.0.take", "self.0.take", ["c_gives_the_bits_of_rust"]),
     ("effect.rs", "let mut part = [[0.0; N]; PART];", "let mut part = vec![[0.0; N]; PART];", ["processing_does_not_allocate"]),
 ]
@@ -84,17 +87,20 @@ clean = run()
 if set(clean.values()) != {"ok"}:
     sys.exit(f"a test fails without a fault: {clean}")
 seen, missed = set(), 0
-for file, old, new, expected in FAULTS:
+chosen = [fault for fault in FAULTS if not sys.argv[1:] or fault[0] in sys.argv[1:]]
+for file, old, new, expected in chosen:
     text = (HERE / "src" / file).read_text(encoding="utf-8")
     if old not in text:
         sys.exit(f"{file} has no longer the text: {old}")
     (COPY / "src" / file).write_text(text.replace(old, new, 1), encoding="utf-8")
-    failed = {test for test, result in run().items() if result == "FAILED"}
+    result = run()
+    # A fault can also end the whole program; the tests that did not come to their end count as failed.
+    failed = {test for test in clean if result.get(test) != "ok"}
     (COPY / "src" / file).write_text(text, encoding="utf-8")
     not_seen = set(expected) - failed
     missed += len(not_seen)
     seen |= failed
-    print(f"{'NOT SEEN by ' + ', '.join(sorted(not_seen)) if not_seen else 'found'}: {file}: {old.strip()[:70]} ({len(failed)} tests failed)")
-never = sorted(set(clean) - seen)
-print(f"{len(FAULTS)} faults; tests that no fault made fail: {', '.join(never) or 'none'}")
+    print(f"{'NOT SEEN by ' + ', '.join(sorted(not_seen)) if not_seen else 'found'}: {file}: {old.strip()[:70]} ({len(failed)} tests failed)", flush=True)
+never = [] if sys.argv[1:] else sorted(set(clean) - seen)
+print(f"{len(chosen)} faults; tests that no fault made fail: {', '.join(never) or 'none'}")
 sys.exit(bool(missed or never))

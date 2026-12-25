@@ -23,19 +23,36 @@ struct Case {
     times: Vec<f64>,
 }
 
+/// The clock of this core in GHz, from a chain of steps that take one cycle each.
+fn clock() -> Option<f64> {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let (mut x, start) = (1u64, Instant::now());
+        for _ in 0..20_000 {
+            // SAFETY: changes one register.
+            unsafe { std::arch::asm!(".rept 1000", "eor {x}, {x}, {y}", ".endr", x = inout(reg) x, y = in(reg) 3u64, options(nomem, nostack)) };
+        }
+        black_box(x);
+        Some(2e7 / start.elapsed().as_nanos() as f64)
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    None
+}
+
 #[derive(Default)]
 struct Cases(Vec<Case>);
 
 impl Cases {
     fn add(&mut self, name: impl Into<String>, voices: usize, mut call: impl FnMut() + 'static) {
-        // So many calls that one round takes about 0.2 ms.
+        // So many calls that one round takes about 5 ms.
         let start = Instant::now();
         (0..200).for_each(|_| call());
-        let calls = (200.0 * 2e-4 / start.elapsed().as_secs_f64()).ceil() as usize;
+        let calls = (200.0 * 5e-3 / start.elapsed().as_secs_f64()).ceil() as usize;
         self.0.push(Case { name: name.into(), voices, call: Box::new(call), calls, times: vec![] });
     }
 
     fn run(&mut self) {
+        let before = clock();
         for round in 0..ROUNDS + 2 {
             for case in &mut self.0 {
                 let start = Instant::now();
@@ -46,6 +63,9 @@ impl Cases {
                     case.times.push(ns);
                 }
             }
+        }
+        if let (Some(before), Some(after)) = (before, clock()) {
+            println!("clock of the core: {before:.2} GHz before, {after:.2} GHz after");
         }
         println!("{:<34} {:>6} {:>8} {:>8} {:>8}", "ns for a sample of one voice", "voices", "median", "least", "most");
         for case in &mut self.0 {
@@ -105,6 +125,12 @@ where
         planes.iter_mut().zip(black_box(&input)).for_each(|(to, from)| to.copy_from_slice(from));
         biquad.process_planar(planes.each_mut().map(|p| p.as_mut_slice()));
     });
+    let (input, mut block) = (noise::<N>(1), noise::<N>(1));
+    let mut four = [500.0, 1000.0, 3000.0, 9000.0].map(|freq| Biquad::<N>::new(design::peak(RATE, freq, 1.0, 3.0)));
+    cases.add("Biquad, four in turn", N, move || {
+        block.copy_from_slice(black_box(&input));
+        four.iter_mut().for_each(|biquad| biquad.process(black_box(&mut block)));
+    });
     let (mut mixer, input, mut sum) = (Mixer::<N>::new([0.5, 0.5]), noise::<N>(1), vec![[0.0f32; 2]; FRAMES]);
     cases.add("Mixer", N, move || {
         sum.fill([0.0; 2]);
@@ -144,6 +170,25 @@ mod accelerate {
             let setup = unsafe { vDSP_biquadm_CreateSetup(settings(channels).as_ptr(), 1, channels) };
             let (x, mut y) = (vec![mono(); channels], vec![mono(); channels]);
             cases.add("Accelerate vDSP_biquadm", channels, move || unsafe {
+                let from: [*const f32; 16] = std::array::from_fn(|c| x[c % channels].as_ptr());
+                let to: [*mut f32; 16] = std::array::from_fn(|c| y[c % channels].as_mut_ptr());
+                vDSP_biquadm(setup, black_box(from.as_ptr()), 1, to.as_ptr(), 1, FRAMES);
+            });
+        }
+        // Four sections in one call, as an equalizer needs them.
+        let sections = |channels: usize| -> Vec<f64> {
+            let four = [500.0, 1000.0, 3000.0, 9000.0].map(|freq| design::peak(RATE, freq, 1.0, 3.0));
+            four.iter().flat_map(|c| [c.b0, c.b1, c.b2, c.a1, c.a2].map(f64::from).repeat(channels)).collect()
+        };
+        let setup = unsafe { vDSP_biquad_CreateSetup(sections(1).as_ptr(), 4) };
+        let (x, mut y, mut delay) = (mono(), mono(), [0f32; 10]);
+        cases.add("Accelerate vDSP_biquad, 4 sections", 1, move || unsafe {
+            vDSP_biquad(setup, delay.as_mut_ptr(), black_box(x.as_ptr()), 1, y.as_mut_ptr(), 1, FRAMES);
+        });
+        for channels in [1, 2, 4, 8, 16] {
+            let setup = unsafe { vDSP_biquadm_CreateSetup(sections(channels).as_ptr(), 4, channels) };
+            let (x, mut y) = (vec![mono(); channels], vec![mono(); channels]);
+            cases.add("Accelerate vDSP_biquadm, 4 sect.", channels, move || unsafe {
                 let from: [*const f32; 16] = std::array::from_fn(|c| x[c % channels].as_ptr());
                 let to: [*mut f32; 16] = std::array::from_fn(|c| y[c % channels].as_mut_ptr());
                 vDSP_biquadm(setup, black_box(from.as_ptr()), 1, to.as_ptr(), 1, FRAMES);

@@ -218,8 +218,8 @@ fn limiter_turns_down_before_the_peak() {
     limiter.process(&mut sound);
     let peak = 500 + limiter.latency();
     assert_eq!(sound[peak], [1.0]);
-    for n in (peak - 90..peak - 1).chain(peak + 1..peak + 90) {
-        assert!((sound[n + 1][0] - sound[n][0]).abs() < 0.01 || n + 1 == peak || n == peak, "a jump at {n}");
+    for n in (peak - 120..peak - 1).chain(peak + 1..peak + 200) {
+        assert!((sound[n + 1][0] - sound[n][0]).abs() < 0.01, "a jump at {n}");
     }
 }
 

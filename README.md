@@ -128,6 +128,50 @@ cargo run --release --example equalize_wav in.wav out.wav
 [docs/how-it-works.md](https://github.com/fxd0h/dspr/blob/main/docs/how-it-works.md) explains both pictures, why the bits are the same, and
 how that is tested.
 
+## Speed
+
+<img src="https://raw.githubusercontent.com/fxd0h/dspr/main/docs/assets/times.svg" alt="Bars with the times of a biquad for 1, 4, 8 and 16 voices, dspr beside Apple's Accelerate and the crate biquad" width="100%">
+
+- For one voice Apple's Accelerate is faster than dspr: about 1.4 times for one filter, and about 2 times for four filters in a row.
+- From 4 voices on dspr is faster than Accelerate's filter for many channels. With 8 voices it takes 2.6 times less time for one filter, and 3.2
+  times less for four in a row. With a buffer for each voice it is 1.7 times less for one filter.
+- Accelerate has much that dspr does not, above all Fourier transforms.
+- The bits of Accelerate's results depended on the pieces: 4,096 samples in one call and in calls of 1 or 7 samples differed in most samples, while
+  calls of 64 and 256 gave the same bits. Its two filter functions differ from each other too. That is no fault, but it is what dspr avoids.
+- More voices at once make each voice cheaper, except for the gain, the delay and the long comb, which are fast for one voice already.
+
+<!-- times -->
+Nanoseconds for one sample of one voice: the median of 31 rounds, on one core of an Apple M5 Max (macOS 27.3, normal power mode, Rust 1.99), in blocks of 256 samples at 48 kHz. About two other cores were busy with other programs. The times of dspr include a copy of the input, since it works in place.
+
+| biquad | 1 voice | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| dspr, frames | 1.00 | 0.52 | 0.28 | 0.15 | 0.12 |
+| dspr, a buffer for each voice | 1.05 | 0.61 | 0.36 | 0.24 | 0.22 |
+| Accelerate `vDSP_biquad` | 0.69 |  |  |  |  |
+| Accelerate `vDSP_biquadm` | 0.81 | 1.18 | 0.44 | 0.41 | 0.40 |
+| crate `biquad` 0.6 | 1.84 |  |  |  |  |
+| **four filters in a row:** dspr, frames | 3.52 | 1.73 | 0.90 | 0.50 | 0.39 |
+| Accelerate `vDSP_biquad`, 4 sections | 2.19 |  |  |  |  |
+| Accelerate `vDSP_biquadm`, 4 sections | 1.79 | 2.37 | 1.62 | 1.61 | 1.61 |
+
+| other effects, frames | 1 voice | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| OnePole | 0.82 | 0.43 | 0.24 | 0.15 | 0.09 |
+| Svf | 2.64 | 1.38 | 0.71 | 0.40 | 0.23 |
+| Svf, moving | 2.79 | 1.43 | 0.74 | 0.42 | 0.43 |
+| Envelope | 1.87 | 0.96 | 0.50 | 0.27 | 0.16 |
+| Compressor | 3.95 | 2.10 | 1.18 | 1.12 | 1.02 |
+| Limiter, 1.5 ms ahead | 5.08 | 2.85 | 1.43 | 0.81 | 0.59 |
+| Gain | 0.09 | 0.18 | 0.12 | 0.08 | 0.07 |
+| Mixer | 0.65 | 0.35 | 0.19 | 0.14 | 0.11 |
+| Delay, 1000.5 samples | 0.54 | 0.55 | 0.65 | 0.79 | 0.89 |
+| Delay, moving | 3.10 | 1.22 | 1.08 | 1.25 | 1.84 |
+| Comb, 1000.5 samples | 0.33 | 0.38 | 0.37 | 0.43 | 0.45 |
+| Comb, 2.5 samples | 1.50 | 0.85 | 0.74 | 0.69 | 0.94 |
+<!-- end of times -->
+
+Measure on your own machine with `cargo bench --bench times`.
+
 ## Where it runs
 
 | processor | `process` uses | tested |

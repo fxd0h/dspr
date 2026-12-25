@@ -173,75 +173,88 @@ mod four {
     use super::Lanes;
     use core::arch::aarch64::*;
 
-    #[derive(Clone, Copy)]
-    pub struct F4(float32x4_t);
+    macro_rules! neon {
+        ($name:ident, $lanes:literal, $f:ty, $as_i:ident $as_f:ident, $dup:ident $load:ident $store:ident $add:ident $sub:ident $mul:ident $div:ident
+            $fma:ident $abs:ident $ge:ident $select:ident $floor:ident, $dup_i:ident $add_i:ident $sub_i:ident $right:ident $left:ident $to_f:ident $to_i:ident,
+            |$all:ident| $sum:expr) => {
+            #[derive(Clone, Copy)]
+            pub struct $name($f);
 
-    // SAFETY, for this whole block: NEON belongs to every aarch64 target with floating point, and loads and stores go through slices
-    // whose length was checked.
-    impl Lanes for F4 {
-        #[inline(always)]
-        fn splat(value: f32) -> F4 {
-            F4(unsafe { vdupq_n_f32(value) })
-        }
-        #[inline(always)]
-        fn load(from: &[f32]) -> F4 {
-            let from = &from[..4];
-            F4(unsafe { vld1q_f32(from.as_ptr()) })
-        }
-        #[inline(always)]
-        fn store(self, to: &mut [f32]) {
-            let to = &mut to[..4];
-            unsafe { vst1q_f32(to.as_mut_ptr(), self.0) }
-        }
-        #[inline(always)]
-        fn sub(self, other: F4) -> F4 {
-            F4(unsafe { vsubq_f32(self.0, other.0) })
-        }
-        #[inline(always)]
-        fn mul(self, other: F4) -> F4 {
-            F4(unsafe { vmulq_f32(self.0, other.0) })
-        }
-        #[inline(always)]
-        fn div(self, other: F4) -> F4 {
-            F4(unsafe { vdivq_f32(self.0, other.0) })
-        }
-        #[inline(always)]
-        fn fused(self, by: F4, plus: F4) -> F4 {
-            F4(unsafe { vfmaq_f32(plus.0, self.0, by.0) })
-        }
-        #[inline(always)]
-        fn abs(self) -> F4 {
-            F4(unsafe { vabsq_f32(self.0) })
-        }
-        #[inline(always)]
-        fn pick_ge(self, other: F4, yes: F4, no: F4) -> F4 {
-            F4(unsafe { vbslq_f32(vcgeq_f32(self.0, other.0), yes.0, no.0) })
-        }
-        #[inline(always)]
-        fn floor(self) -> F4 {
-            F4(unsafe { vrndmq_f32(self.0) })
-        }
-        #[inline(always)]
-        fn parts(self) -> (F4, F4) {
-            unsafe {
-                let bits = vreinterpretq_s32_f32(self.0);
-                let e = vshrq_n_s32::<23>(vsubq_s32(bits, vdupq_n_s32(super::ROOT_HALF)));
-                (F4(vcvtq_f32_s32(e)), F4(vreinterpretq_f32_s32(vsubq_s32(bits, vshlq_n_s32::<23>(e)))))
+            // SAFETY, for this whole block: NEON belongs to every aarch64 target with floating point, and loads and stores go through slices
+            // whose length was checked.
+            impl Lanes for $name {
+                #[inline(always)]
+                fn splat(value: f32) -> Self {
+                    $name(unsafe { $dup(value) })
+                }
+                #[inline(always)]
+                fn load(from: &[f32]) -> Self {
+                    let from = &from[..$lanes];
+                    $name(unsafe { $load(from.as_ptr()) })
+                }
+                #[inline(always)]
+                fn store(self, to: &mut [f32]) {
+                    let to = &mut to[..$lanes];
+                    unsafe { $store(to.as_mut_ptr(), self.0) }
+                }
+                #[inline(always)]
+                fn add(self, other: Self) -> Self {
+                    $name(unsafe { $add(self.0, other.0) })
+                }
+                #[inline(always)]
+                fn sub(self, other: Self) -> Self {
+                    $name(unsafe { $sub(self.0, other.0) })
+                }
+                #[inline(always)]
+                fn mul(self, other: Self) -> Self {
+                    $name(unsafe { $mul(self.0, other.0) })
+                }
+                #[inline(always)]
+                fn div(self, other: Self) -> Self {
+                    $name(unsafe { $div(self.0, other.0) })
+                }
+                #[inline(always)]
+                fn fused(self, by: Self, plus: Self) -> Self {
+                    $name(unsafe { $fma(plus.0, self.0, by.0) })
+                }
+                #[inline(always)]
+                fn abs(self) -> Self {
+                    $name(unsafe { $abs(self.0) })
+                }
+                #[inline(always)]
+                fn pick_ge(self, other: Self, yes: Self, no: Self) -> Self {
+                    $name(unsafe { $select($ge(self.0, other.0), yes.0, no.0) })
+                }
+                #[inline(always)]
+                fn floor(self) -> Self {
+                    $name(unsafe { $floor(self.0) })
+                }
+                #[inline(always)]
+                fn parts(self) -> (Self, Self) {
+                    unsafe {
+                        let bits = $as_i(self.0);
+                        let e = $right::<23>($sub_i(bits, $dup_i(super::ROOT_HALF)));
+                        ($name($to_f(e)), $name($as_f($sub_i(bits, $left::<23>(e)))))
+                    }
+                }
+                #[inline(always)]
+                fn power(self) -> Self {
+                    $name(unsafe { $as_f($left::<23>($add_i($to_i(self.0), $dup_i(127)))) })
+                }
+                #[inline(always)]
+                fn sum(self) -> f32 {
+                    let $all = self.0;
+                    unsafe { $sum }
+                }
             }
-        }
-        #[inline(always)]
-        fn power(self) -> F4 {
-            F4(unsafe { vreinterpretq_f32_s32(vshlq_n_s32::<23>(vaddq_s32(vcvtq_s32_f32(self.0), vdupq_n_s32(127)))) })
-        }
-        #[inline(always)]
-        fn sum(self) -> f32 {
-            unsafe { vaddv_f32(vadd_f32(vget_low_f32(self.0), vget_high_f32(self.0))) }
-        }
-        #[inline(always)]
-        fn add(self, other: F4) -> F4 {
-            F4(unsafe { vaddq_f32(self.0, other.0) })
-        }
+        };
     }
+    neon!(F4, 4, float32x4_t, vreinterpretq_s32_f32 vreinterpretq_f32_s32, vdupq_n_f32 vld1q_f32 vst1q_f32 vaddq_f32 vsubq_f32 vmulq_f32 vdivq_f32
+        vfmaq_f32 vabsq_f32 vcgeq_f32 vbslq_f32 vrndmq_f32, vdupq_n_s32 vaddq_s32 vsubq_s32 vshrq_n_s32 vshlq_n_s32 vcvtq_f32_s32 vcvtq_s32_f32,
+        |all| vaddv_f32(vadd_f32(vget_low_f32(all), vget_high_f32(all))));
+    neon!(F2, 2, float32x2_t, vreinterpret_s32_f32 vreinterpret_f32_s32, vdup_n_f32 vld1_f32 vst1_f32 vadd_f32 vsub_f32 vmul_f32 vdiv_f32
+        vfma_f32 vabs_f32 vcge_f32 vbsl_f32 vrndm_f32, vdup_n_s32 vadd_s32 vsub_s32 vshr_n_s32 vshl_n_s32 vcvt_f32_s32 vcvt_s32_f32,
+        |all| vaddv_f32(all));
 
     /// Rows to columns.
     #[inline(always)]
@@ -258,6 +271,7 @@ mod four {
 #[cfg(not(target_arch = "aarch64"))]
 mod four {
     pub type F4 = [f32; 4];
+    pub type F2 = [f32; 2];
 
     /// Rows to columns.
     #[inline(always)]
@@ -266,7 +280,7 @@ mod four {
     }
 }
 
-pub use four::{transpose, F4};
+pub use four::{transpose, F2, F4};
 
 /// Carries the numbers of voices that work at once: `Voices: Width<N>` holds for N = 1, 2, 4, 8 and 16.
 pub struct Voices;
@@ -286,7 +300,7 @@ macro_rules! widths {
         impl Width<$n> for Voices {}
     )*};
 }
-widths! { 1 f32; 2 [f32; 2]; 4 F4; 8 [F4; 2]; 16 [F4; 4]; }
+widths! { 1 f32; 2 F2; 4 F4; 8 [F4; 2]; 16 [F4; 4]; }
 
 /// The vector for `N` voices.
 pub type V<const N: usize> = <Voices as hidden::Vector<N>>::V;
