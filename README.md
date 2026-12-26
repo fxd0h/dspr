@@ -9,6 +9,7 @@
 [![licence](https://img.shields.io/badge/licence-GPL--3.0--only-blue)](https://github.com/fxd0h/dspr/blob/main/LICENSE)
 [![rust](https://img.shields.io/badge/rust-%E2%89%A5%201.88-orange)](https://github.com/fxd0h/dspr/blob/main/Cargo.toml)
 ![platform](https://img.shields.io/badge/ARM64%20%7C%20x86--64-macOS%20%7C%20Linux%20%7C%20Windows-black)
+[![API](https://img.shields.io/badge/API-Rust%20%7C%20C%20%7C%20C%2B%2B%20%7C%20Swift-informational)](https://github.com/fxd0h/dspr/blob/main/docs/c-api.md)
 
 Sound functions in Rust that do 1, 2, 4, 8 or 16 voices in one call and give the same result to the last bit: on every machine,
 in every block size, for a voice alone or beside others. So a test can compare sound by its bits, and a replay sounds exactly like the first time.
@@ -17,14 +18,19 @@ in every block size, for a voice alone or beside others. So a test can compare s
 |---|---|
 | [`Biquad`](https://docs.rs/dspr/latest/dspr/struct.Biquad.html) | second-order filter for equalizer bands, low-pass, high-pass and more |
 | [`design`](https://docs.rs/dspr/latest/dspr/design/index.html) | its settings: low-pass, high-pass, band-pass, notch, all-pass, peak, low and high shelf |
+| [`Svf`](https://docs.rs/dspr/latest/dspr/struct.Svf.html) | second-order filter whose settings may move while it runs, for sweeps and wah |
 | [`OnePole`](https://docs.rs/dspr/latest/dspr/struct.OnePole.html) | the simplest low-pass, also for smoothing a control value |
 | [`Envelope`](https://docs.rs/dspr/latest/dspr/struct.Envelope.html) | follows the level of a sound, as a meter or a compressor needs it |
+| [`Compressor`](https://docs.rs/dspr/latest/dspr/struct.Compressor.html) | turns loud parts down, with a soft knee, each voice alone or all together |
+| [`Limiter`](https://docs.rs/dspr/latest/dspr/struct.Limiter.html) | keeps every sample at or below a ceiling; it hears a peak before it lets it out |
+| [`Gain`](https://docs.rs/dspr/latest/dspr/struct.Gain.html), [`Mixer`](https://docs.rs/dspr/latest/dspr/struct.Mixer.html) | volume of each voice, and the way into a stereo sum, both moving without clicks |
+| [`Delay`](https://docs.rs/dspr/latest/dspr/struct.Delay.html) | delay that may lie between two samples and may move, for vibrato and chorus |
 | [`Comb`](https://docs.rs/dspr/latest/dspr/struct.Comb.html) | feedback comb with any delay, also between two samples |
 | [`Curve`](https://docs.rs/dspr/latest/dspr/struct.Curve.html) | reads values from a drawn curve, such as volume over distance |
 
-- No allocation, no lock and no wait while sound is processed. Only making a `Comb` or a `Curve` allocates.
+- No allocation, no lock and no wait while sound is processed. Only making a `Comb`, `Delay`, `Limiter` or `Curve` allocates.
 - Every function has a plain form beside the fast one, to read and to test against.
-- No dependencies.
+- No dependencies. Usable from C, C++ and Swift.
 
 ## Use
 
@@ -76,12 +82,42 @@ echo.process_planar([&mut left, &mut right]);
 assert_eq!((left[100], left[200], left[300]), (1.0, 0.5, 0.25));
 ```
 
+A filter that sweeps, and a limiter for the sum:
+
+```rust
+use dspr::{design::SvfCoefficients, Effect, Limiter, Svf};
+
+let at = |freq| SvfCoefficients::low_pass(48000.0, freq, 3.0);
+let mut sweep = Svf::<2>::new(at(200.0));
+sweep.move_to(0, at(8000.0), 48000);            // the left voice opens in one second
+sweep.move_to(1, at(4000.0), 24000);            // the right one in half a second
+let mut limiter = Limiter::<2>::new(48000.0, -1.0, 0.0015, 0.1);
+limiter.link(true);                             // both sides go down together
+
+let mut block = [[2.0f32, -2.0]; 480];
+for _ in 0..50 {
+    sweep.process(&mut block);
+    limiter.process(&mut block);
+}
+assert!(block.iter().flatten().all(|x| x.abs() <= 0.8913)); // -1 dB
+```
+
+From C, C++ and Swift: see [docs/c-api.md](https://github.com/fxd0h/dspr/blob/main/docs/c-api.md).
+
+```c
+dspr_effect* filter = dspr_biquad_new(4, dspr_low_pass(48000, 1000, DSPR_FLAT));
+dspr_process(filter, frames, frame_count);
+dspr_free(filter);
+```
+
 A program that puts three equalizer bands on a WAV file is in
 [examples/equalize_wav.rs](https://github.com/fxd0h/dspr/blob/main/examples/equalize_wav.rs):
 
 ```bash
 cargo run --release --example equalize_wav in.wav out.wav
 ```
+
+[examples/how_many_voices.rs](https://github.com/fxd0h/dspr/blob/main/examples/how_many_voices.rs) tells how many voices one core of your machine carries.
 
 ## How it works
 
@@ -91,6 +127,50 @@ cargo run --release --example equalize_wav in.wav out.wav
 
 [docs/how-it-works.md](https://github.com/fxd0h/dspr/blob/main/docs/how-it-works.md) explains both pictures, why the bits are the same, and
 how that is tested.
+
+## Speed
+
+<img src="https://raw.githubusercontent.com/fxd0h/dspr/main/docs/assets/times.svg" alt="Bars with the times of a biquad for 1, 4, 8 and 16 voices, dspr beside Apple's Accelerate and the crate biquad" width="100%">
+
+- For one voice Apple's Accelerate is faster than dspr: about 1.4 times for one filter, and about 2 times for four filters in a row.
+- From 4 voices on dspr is faster than Accelerate's filter for many channels. With 8 voices it takes 2.6 times less time for one filter, and 3.2
+  times less for four in a row. With a buffer for each voice it is 1.7 times less for one filter.
+- Accelerate has much that dspr does not, above all Fourier transforms.
+- The bits of Accelerate's results depended on the pieces: 4,096 samples in one call and in calls of 1 or 7 samples differed in most samples, while
+  calls of 64 and 256 gave the same bits. Its two filter functions differ from each other too. That is no fault, but it is what dspr avoids.
+- More voices at once make each voice cheaper, except for the gain, the delay and the long comb, which are fast for one voice already.
+
+<!-- times -->
+Nanoseconds for one sample of one voice: the median of 31 rounds, on one core of an Apple M5 Max (macOS 27.3, normal power mode, Rust 1.99), in blocks of 256 samples at 48 kHz. About two other cores were busy with other programs. The times of dspr include a copy of the input, since it works in place.
+
+| biquad | 1 voice | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| dspr, frames | 1.00 | 0.52 | 0.28 | 0.15 | 0.12 |
+| dspr, a buffer for each voice | 1.05 | 0.61 | 0.36 | 0.24 | 0.22 |
+| Accelerate `vDSP_biquad` | 0.69 |  |  |  |  |
+| Accelerate `vDSP_biquadm` | 0.81 | 1.18 | 0.44 | 0.41 | 0.40 |
+| crate `biquad` 0.6 | 1.84 |  |  |  |  |
+| **four filters in a row:** dspr, frames | 3.52 | 1.73 | 0.90 | 0.50 | 0.39 |
+| Accelerate `vDSP_biquad`, 4 sections | 2.19 |  |  |  |  |
+| Accelerate `vDSP_biquadm`, 4 sections | 1.79 | 2.37 | 1.62 | 1.61 | 1.61 |
+
+| other effects, frames | 1 voice | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| OnePole | 0.82 | 0.43 | 0.24 | 0.15 | 0.09 |
+| Svf | 2.64 | 1.38 | 0.71 | 0.40 | 0.23 |
+| Svf, moving | 2.79 | 1.43 | 0.74 | 0.42 | 0.43 |
+| Envelope | 1.87 | 0.96 | 0.50 | 0.27 | 0.16 |
+| Compressor | 3.95 | 2.10 | 1.18 | 1.12 | 1.02 |
+| Limiter, 1.5 ms ahead | 5.08 | 2.85 | 1.43 | 0.81 | 0.59 |
+| Gain | 0.09 | 0.18 | 0.12 | 0.08 | 0.07 |
+| Mixer | 0.65 | 0.35 | 0.19 | 0.14 | 0.11 |
+| Delay, 1000.5 samples | 0.54 | 0.55 | 0.65 | 0.79 | 0.89 |
+| Delay, moving | 3.10 | 1.22 | 1.08 | 1.25 | 1.84 |
+| Comb, 1000.5 samples | 0.33 | 0.38 | 0.37 | 0.43 | 0.45 |
+| Comb, 2.5 samples | 1.50 | 0.85 | 0.74 | 0.69 | 0.94 |
+<!-- end of times -->
+
+Measure on your own machine with `cargo bench --bench times`.
 
 ## Where it runs
 
@@ -107,10 +187,13 @@ how that is tested.
 - Where a result is not a number (NaN), it is so everywhere, but its bits may differ.
 - A NaN or an infinity in the input stays in a filter until `reset`.
 - On Intel and AMD processors, numbers below 1.2e-38 can make a filter much slower while its sound dies away. dspr does not remove them.
-- The filters use `f32`. At 48 kHz a low-pass at 20 Hz can miss its gain by 0.1 dB, and at 5 Hz by 2 dB.
-- New settings take effect at once and may click. Settings that move smoothly are planned, and so are a C interface, a compressor, a limiter and
-  a filter made for movement.
-- This version makes no statement about its speed beside other libraries. The times are still being measured.
+- The filters use `f32`. At 48 kHz a `Biquad` low-pass at 20 Hz can miss its gain by 0.1 dB, and at 5 Hz by 2 dB. `Svf` does not have this
+  fault.
+- New settings of `Biquad`, `OnePole`, `Envelope`, `Comb`, `Compressor` and `Limiter` take effect at once. `Svf`, `Gain`, `Delay` and `Mixer` can
+  move to theirs.
+- The compressor and the limiter look at the samples, not at the wave between them, whose peaks can be higher.
+- There is no Fourier transform, no convolution reverb and no change of the sample rate. For these see the crates
+  [realfft](https://crates.io/crates/realfft) and [rubato](https://crates.io/crates/rubato).
 
 ## Checks
 
@@ -124,7 +207,10 @@ formulas. Three of those rules are still here: the step of the envelope, the int
 biquad, the one-pole and all the rest were worked out anew. The code was written from formulas, in large part by Claude, an AI model;
 no code of others was copied.
 
-The filter design uses Robert Bristow-Johnson's "Cookbook formulae for audio EQ biquad filter coefficients".
+Formulas come from these texts, named again where they are used: Robert Bristow-Johnson, "Cookbook formulae for audio EQ biquad filter
+coefficients"; Andrew Simper, "Solving the continuous SVF equations using trapezoidal integration and equivalent currents"; D. Giannoulis, M.
+Massberg and J. D. Reiss, "Digital Dynamic Range Compressor Design"; S. Boldo and G. Melquiond, "Emulation of a FMA and correctly rounded
+sums".
 
 ## Contributing
 
