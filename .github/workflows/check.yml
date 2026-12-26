@@ -15,7 +15,7 @@ jobs:
   all:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - run: ./check.sh --faults
   tests:
@@ -25,7 +25,7 @@ jobs:
         system: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm]
     runs-on: ${{ matrix.system }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       # The hashes in tests/every_machine.rs make this a comparison of the bits between all systems.
       - run: cargo test
@@ -33,6 +33,6 @@ jobs:
   oldest-rust:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install 1.88 --profile minimal
       - run: cargo +1.88 build
