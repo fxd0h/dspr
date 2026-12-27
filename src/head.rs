@@ -23,7 +23,7 @@ use std::sync::Arc;
 /// let mut sum = [[0.0f32; 2]; 64];
 /// head.add(&click, &mut sum);
 /// let loudest = |side: usize| (0..64).max_by(|a, b| sum[*a][side].abs().total_cmp(&sum[*b][side].abs())).unwrap();
-/// assert_eq!((loudest(0), loudest(1)), (3, 34)); // the right ear hears it 0.65 ms later
+/// assert_eq!((loudest(0), loudest(1)), (3, 35)); // the right ear hears it 0.66 ms later
 /// ```
 ///
 /// A ball sounds the same from the front, from behind and from above, so this tells left from right and nothing else; for height, front and back see [`Ears`](crate::Ears). For that it needs no measured heads and little

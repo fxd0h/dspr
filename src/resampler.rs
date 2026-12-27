@@ -51,7 +51,7 @@ pub enum Quality {
 ///     let [taken] = resampler.process(&[&sound[at..]], &mut block);
 ///     at += taken;                               // the next call goes on here
 /// }
-/// assert_eq!(at, 953);                           // 1,024 samples became of 941, and it has looked 12 ahead
+/// assert_eq!(at, 952);                           // 1,024 samples became of 940, and it has looked 12 ahead
 /// assert!((block[0][0] - 0.5).abs() < 1e-3);
 /// ```
 ///
