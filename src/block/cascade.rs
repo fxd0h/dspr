@@ -85,7 +85,7 @@ pub fn fast(buffer: &mut Block, c: &Coefficients, state: &mut State) {
 /// N independent voices, each with its own buffer, coefficients and state; the same bits as N calls of [`fast`]. Four voices share a
 /// vector, one in each lane, so that four samples take the time of one, and two vectors run side by side. N must be a multiple of 4.
 pub fn voices<const N: usize>(buffers: [&mut Block; N], c: &[Coefficients; N], mut states: [&mut State; N]) {
-    const { assert!(N % 4 == 0) };
+    const { assert!(N.is_multiple_of(4)) };
     if !rounds_both_signs_alike() {
         for v in 0..N {
             plain(buffers[v], &c[v], states[v]);

@@ -45,6 +45,7 @@
 //!
 //! `plain` follows the formulas line by line, `fast` is the one to use for one voice, and `voices` does 4 or 8 voices in one call. All give the
 //! same bits. In `voices` no voice may need the output of another one of the same call.
+//! Where the page of a part does not give the order of all steps, the source of its `plain` does.
 //!
 //! # Floating-point mode
 //!

@@ -4,6 +4,29 @@
 //! Envelope follower: a smooth curve that follows the level of a signal, as in a compressor or a
 //! level meter. It moves up with the "attack" speed and down with the "release" speed. The caller
 //! gives the level; the function does not take absolute values.
+//!
+//! For each sample, with the level `p` from the sample before:
+//!
+//! ```text
+//! c = release if x <= p, else attack
+//! p = fused(c, round(p - x), x)
+//! output = p if floor <= p, else 0
+//! ```
+//!
+//! The settings are factors per sample. To come within 1 % of a steady level after a time `T` in seconds, take `0.01^(1 / (rate T))`:
+//!
+//! ```
+//! use dspr::block::envelope::{self, Settings};
+//!
+//! let factor = |seconds: f64| 0.01f64.powf(1.0 / (48000.0 * seconds)) as f32;
+//! let settings = Settings { attack: factor(0.005), release: factor(0.2), floor: 1e-17 };
+//! let (mut level, mut state) = ([0.8f32; 256], [0.0; 4]);
+//! envelope::fast(&mut level, &settings, &mut state);
+//! assert!((level[239] / 0.8 - 0.99).abs() < 1e-3); // 240 samples are 5 ms
+//! ```
+//!
+//! `powf` comes from the system and may differ in its last bits from one to another. Where bits are compared between machines, compute the factors once
+//! and keep them.
 
 use super::{ops::*, Block, BLOCK};
 use core::arch::aarch64::*;
@@ -45,7 +68,7 @@ pub fn plain(buffer: &mut Block, settings: &Settings, state: &mut State) {
 pub fn fast(buffer: &mut Block, settings: &Settings, state: &mut State) {
     let Settings { attack, release, floor } = *settings;
     let mut p = state[0];
-    for eight in buffer.chunks_exact_mut(8) {
+    for eight in buffer.as_chunks_mut::<8>().0 {
         let x: [f32; 8] = core::array::from_fn(|i| eight[i]);
         let mut out = [0.0; 8];
         for i in 0..8 {
@@ -57,7 +80,7 @@ pub fn fast(buffer: &mut Block, settings: &Settings, state: &mut State) {
     }
     // SAFETY: copies to all lanes.
     let floor = unsafe { vdupq_n_f32(floor) };
-    for sixteen in buffer.chunks_exact_mut(16) {
+    for sixteen in buffer.as_chunks_mut::<16>().0 {
         for i in [0, 4, 8, 12] {
             // SAFETY: four floats at i, inside the 16.
             unsafe {
@@ -83,7 +106,7 @@ fn silence(p: float32x4_t, floor: float32x4_t) -> float32x4_t {
 /// [`fast`]. Four channels share a vector, one in each lane, so that four levels take the time of
 /// one, and two vectors run side by side. N must be a multiple of 4.
 pub fn voices<const N: usize>(buffers: [&mut Block; N], settings: &[Settings; N], states: [&mut State; N]) {
-    const { assert!(N % 4 == 0) };
+    const { assert!(N.is_multiple_of(4)) };
     let at = buffers.map(|b| b.as_mut_ptr());
     let mut level: [f32; N] = core::array::from_fn(|v| states[v][0]);
     let mut first = 0;

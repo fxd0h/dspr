@@ -83,6 +83,8 @@ fn clamp_to_ends(x: f32, first: f32, last: f32) -> f32 {
 }
 
 /// The rules, one at a time.
+// `clamp` is another rule for a NaN, and might not use the comparisons of this mode.
+#[allow(clippy::manual_clamp)]
 pub fn plain(curve: &Curve, x: f32) -> f32 {
     let points = curve.points;
     let (first, last) = (points[0], points[points.len() - 1]);

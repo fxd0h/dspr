@@ -4,6 +4,17 @@
 //! Feedback comb: the input plus a delayed copy of the output, which gives evenly spaced peaks, the
 //! building block of flangers, short echoes and reverbs. The delay line is a ring of 8 samples. The
 //! tap may lie between two samples; then the value is interpolated on a straight line.
+//!
+//! The output is read before the input is written, so a tap `t` from 0 to 7 is a delay of `8 - t` samples. With `w` the whole part of the tap, `f` the
+//! rest, and `r` the ring:
+//!
+//! ```text
+//! y[n] = fused(f, round(r[(w+n+1) mod 8] - r[(w+n) mod 8]), r[(w+n) mod 8])
+//! r[n mod 8] = fused(y[n], gain, x[n])
+//! ```
+//!
+//! Between 7 and 8 the tap lies between the newest sample and the oldest. A negative tap counts as its positive value. Between two calls the
+//! ring is kept in 16-bit floating-point numbers, cut toward zero; within a block it has 32 bits.
 
 use super::{ops::*, Block, BLOCK};
 use core::arch::aarch64::*;
@@ -61,7 +72,7 @@ pub fn fast(buffer: &mut Block, tap: f32, gain: f32, ring: &mut Ring) -> u32 {
 
 #[inline(always)]
 fn run<const TAP: usize>(buffer: &mut Block, phi: f32, gain: f32, mut r: [f32; 8]) -> [f32; 8] {
-    for eight in buffer.chunks_exact_mut(8) {
+    for eight in buffer.as_chunks_mut::<8>().0 {
         macro_rules! sample {
             ($($n:literal)*) => {$(
                 let t0 = r[(TAP + $n) % 8];
@@ -82,7 +93,7 @@ fn run<const TAP: usize>(buffer: &mut Block, phi: f32, gain: f32, mut r: [f32; 8
 /// The gain comes only when four neighbours (0..4, 4..8) have taps on the same slot, that is, the
 /// same whole part modulo 8; then they share vectors, one lane each. Others are done one by one.
 pub fn voices<const N: usize>(buffers: [&mut Block; N], taps: &[f32; N], gains: &[f32; N], rings: [&mut Ring; N]) -> [u32; N] {
-    const { assert!(N % 4 == 0) };
+    const { assert!(N.is_multiple_of(4)) };
     let split = taps.map(split);
     let at = buffers.map(|b| b as *mut Block);
     for first in (0..N).step_by(4) {

@@ -39,7 +39,7 @@ pub fn plain(buffer: &mut Block, c: &Coefficients, state: &mut State) {
     }
 
     let [mut y1, mut y2, mut x1, mut x2] = *state;
-    for group in buffer.chunks_exact_mut(4) {
+    for group in buffer.as_chunks_mut::<4>().0 {
         let x = [group[0], group[1], group[2], group[3]];
         for (out, k) in group.iter_mut().zip(&k) {
             let l = mul(x1, k[4]);
@@ -120,7 +120,7 @@ impl Running {
 /// instructions; it is not worth the energy.
 pub fn fast(buffer: &mut Block, c: &Coefficients, state: &mut State) {
     let mut r = Running::new(c, state);
-    for groups in buffer.chunks_exact_mut(16) {
+    for groups in buffer.as_chunks_mut::<16>().0 {
         for i in [0, 4, 8, 12] {
             // SAFETY: four floats at i, inside the 16.
             unsafe {
@@ -137,7 +137,7 @@ pub fn fast(buffer: &mut Block, c: &Coefficients, state: &mut State) {
 /// N must be a multiple of 4. More than four side by side were not faster (the weights no longer fit
 /// in the registers), so 8 are two times 4.
 pub fn voices<const N: usize>(buffers: [&mut Block; N], c: &[Coefficients; N], states: [&mut State; N]) {
-    const { assert!(N % 4 == 0) };
+    const { assert!(N.is_multiple_of(4)) };
     let at = buffers.map(|b| b.as_mut_ptr());
     for first in (0..N).step_by(4) {
         let mut r: [Running; 4] = core::array::from_fn(|v| Running::new(&c[first + v], states[first + v]));

@@ -50,14 +50,14 @@ fn weights(a: f32, b: f32) -> Weights {
 pub fn plain(buffer: &mut Block, a: f32, b: f32, state: &mut State) {
     let w = weights(a, b);
     let mut last = state[0];
-    for group in buffer.chunks_exact_mut(4) {
+    for group in buffer.as_chunks_mut::<4>().0 {
         let x = [group[0], group[1], group[2], group[3]];
-        for k in 0..4 {
+        for (k, out) in group.iter_mut().enumerate() {
             let s = mul(x[3], w.x3[k]);
             let s = fused(w.x2[k], x[2], s);
             let s = fused(w.x1[k], x[1], s);
             let s = fused(w.x0[k], x[0], s);
-            group[k] = fused(w.y[k], last, s);
+            *out = fused(w.y[k], last, s);
         }
         last = group[3];
     }
@@ -105,7 +105,7 @@ impl Running {
 /// groups overlap with it.
 pub fn fast(buffer: &mut Block, a: f32, b: f32, state: &mut State) {
     let mut r = Running::new(a, b, state);
-    for groups in buffer.chunks_exact_mut(16) {
+    for groups in buffer.as_chunks_mut::<16>().0 {
         for i in [0, 4, 8, 12] {
             // SAFETY: four floats at i, inside the 16.
             unsafe {
@@ -120,7 +120,7 @@ pub fn fast(buffer: &mut Block, a: f32, b: f32, state: &mut State) {
 /// N independent channels, each with its own buffer, coefficients and state; the same bits as N
 /// calls of [`fast`]. N must be a multiple of 4; four run side by side, more were not faster.
 pub fn voices<const N: usize>(buffers: [&mut Block; N], a: &[f32; N], b: &[f32; N], states: [&mut State; N]) {
-    const { assert!(N % 4 == 0) };
+    const { assert!(N.is_multiple_of(4)) };
     let at = buffers.map(|b| b.as_mut_ptr());
     for first in (0..N).step_by(4) {
         let mut r: [Running; 4] = core::array::from_fn(|v| Running::new(a[first + v], b[first + v], states[first + v]));
