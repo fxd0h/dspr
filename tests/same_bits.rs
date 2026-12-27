@@ -530,8 +530,9 @@ fn a_loop_in_a_recording_is_that_loop_written_out() {
     for round in 0..60 {
         let mut r = Random(3300 + round as u64);
         let length = 1 + r.below([20, 300, 3000][round % 3]);
-        let sound: Vec<f32> = (0..length).map(|_| r.unit()).collect();
         let start = r.below(length);
+        // Far louder before the loop than in it, so that the least of it that a copy keeps for the next time around is seen.
+        let sound: Vec<f32> = (0..length).map(|n| r.unit() * if n < start { 1000.0 } else { 1.0 }).collect();
         let end = start + 1 + r.below(length - start);
         let speed = r.unit().abs() as f64 * 8.0;
         let long: Vec<f32> = (0..40000).map(|n| if n < end { sound[n] } else { sound[start + (n - start) % (end - start)] }).collect();

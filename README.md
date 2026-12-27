@@ -291,6 +291,18 @@ The same unit; do not compare these numbers closely with those above.
 A resampler costs the same for each voice, since each has a place of its own. The filters of `Ears` run once for all its voices, so one voice alone is dear: 16 voices in
 one call take twice the time of one.
 
+The filter that follows the speed, on the same kind of machine with nothing else running, median of 5 runs. 16 voices, each at its own speed, which moves; in the last column all of them
+have the same one.
+
+| nanoseconds for a sample of one voice, at the speed | 0.919 | 1.5 | 3.3 | 4.7 | 8 | 4.7, one pace |
+|---|---|---|---|---|---|---|
+| `Resampler::following`, Quick | 1.13 | 3.27 | 4.46 | 5.53 | 8.28 | 2.42 |
+| `Player`, Quick | 1.10 | 3.37 | 3.39 | 3.38 | 3.35 | 1.29 |
+| `Resampler::following`, Good | 2.37 | 5.68 | 10.52 | 13.83 | 22.75 | 6.28 |
+| `Player`, Good | 2.11 | 5.71 | 6.12 | 5.20 | 6.99 | 2.08 |
+| `Resampler::following`, Fine | 6.17 | 16.39 | 34.75 | 49.70 | 71.63 | 16.79 |
+| `Player`, Fine | 5.54 | 16.40 | 19.56 | 14.73 | 16.73 | 4.91 |
+
 | one sample | |
 |---|---|
 | `samples::from_i16` | 0.05 |

@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 /// Samples before the first one of a copy and behind its last one: more than the half-band filter and the longest window reach.
 const GUARD: usize = 128;
-/// So many samples behind the start of a loop, or behind the end of a sound, no copy knows anything of what was before.
+/// So many samples behind the start of a loop, or behind the end of a sound, no copy knows anything of what was before: the half-band filters reach back 127 (1 + 2 + 4) samples and the
+/// longest window 64 of the last copy, together 1,401.
 const CALM: usize = 1408;
 
 /// A sound in memory for a [`Player`], with copies of a half, a quarter and an eighth of its samples, so that a fast voice reads no more samples than a slow one.
