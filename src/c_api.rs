@@ -28,6 +28,7 @@ enum Setting {
 
 /// What an effect takes. False for settings of another effect.
 trait Takes {
+    fn restart(&mut self, voice: usize);
     fn take(&mut self, voice: usize, setting: Setting) -> bool;
     fn late(&self) -> usize {
         0
@@ -40,6 +41,9 @@ macro_rules! takes {
         where
             Voices: Width<N>,
         {
+            fn restart(&mut self, voice: usize) {
+                self.reset_voice(voice);
+            }
             fn take(&mut self, $voice: usize, setting: Setting) -> bool {
                 let $e = self;
                 match setting {
@@ -71,6 +75,7 @@ trait Handle {
     fn late(&self) -> usize;
     fn set(&mut self, voice: usize, setting: Setting) -> bool;
     fn reset(&mut self);
+    fn reset_voice(&mut self, voice: usize) -> bool;
     unsafe fn process(&mut self, frames: *mut f32, count: usize, plain: bool);
     unsafe fn process_planar(&mut self, voices: *const *mut f32, count: usize);
 }
@@ -89,6 +94,12 @@ impl<E: Effect<N> + Takes, const N: usize> Handle for Of<E, N> {
     }
     fn reset(&mut self) {
         self.0.reset();
+    }
+    fn reset_voice(&mut self, voice: usize) -> bool {
+        if voice < N {
+            self.0.restart(voice);
+        }
+        voice < N
     }
     unsafe fn process(&mut self, frames: *mut f32, count: usize, plain: bool) {
         // SAFETY: the caller promises `count` frames of N samples there.
@@ -281,6 +292,11 @@ pub unsafe extern "C" fn dspr_reset(effect: *mut dspr_effect) {
         effect.0.reset();
     }
 }
+/// Makes one voice as new; the others keep their bits. See `reset_voice` of the effect's type. False for a voice that is not there, and for null.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_reset_voice(effect: *mut dspr_effect, voice: usize) -> bool {
+    unsafe { effect.as_mut() }.is_some_and(|effect| effect.0.reset_voice(voice))
+}
 /// The number of voices; 0 for null.
 #[no_mangle]
 pub unsafe extern "C" fn dspr_voices(effect: *const dspr_effect) -> usize {
@@ -415,6 +431,24 @@ pub unsafe extern "C" fn dspr_mixer_move_to(mixer: *mut dspr_mixer, voice: usize
         Some(dspr_mixer::M16(m)) => go(m, voice, gains, samples),
     }
 }
+/// See [`Matrix::reset_voice`].
+#[no_mangle]
+pub unsafe extern "C" fn dspr_mixer_reset_voice(mixer: *mut dspr_mixer, voice: usize) -> bool {
+    fn go<const N: usize>(mixer: &mut Mixer<N>, voice: usize) -> bool {
+        if voice < N {
+            mixer.reset_voice(voice);
+        }
+        voice < N
+    }
+    match unsafe { mixer.as_mut() } {
+        None => false,
+        Some(dspr_mixer::M1(m)) => go(m, voice),
+        Some(dspr_mixer::M2(m)) => go(m, voice),
+        Some(dspr_mixer::M4(m)) => go(m, voice),
+        Some(dspr_mixer::M8(m)) => go(m, voice),
+        Some(dspr_mixer::M16(m)) => go(m, voice),
+    }
+}
 /// See [`Mixer::add`]. `frames` and `stereo` must not have a common part.
 #[no_mangle]
 pub unsafe extern "C" fn dspr_mixer_add(mixer: *mut dspr_mixer, frames: *const f32, stereo: *mut f32, count: usize) {
@@ -469,6 +503,7 @@ macro_rules! boxed {
 }
 
 trait Bus {
+    fn reset_voice(&mut self, voice: usize) -> bool;
     unsafe fn move_to(&mut self, voice: usize, gains: *const f32, samples: u32) -> bool;
     unsafe fn add(&mut self, frames: *const f32, sum: *mut f32, count: usize);
 }
@@ -477,6 +512,12 @@ impl<const N: usize, const M: usize> Bus for Matrix<N, M>
 where
     Voices: Width<N>,
 {
+    fn reset_voice(&mut self, voice: usize) -> bool {
+        if voice < N {
+            Matrix::reset_voice(self, voice);
+        }
+        voice < N
+    }
     unsafe fn move_to(&mut self, voice: usize, gains: *const f32, samples: u32) -> bool {
         if voice < N {
             // SAFETY: the caller promises M numbers there.
@@ -522,6 +563,11 @@ pub unsafe extern "C" fn dspr_matrix_move_to(matrix: *mut dspr_matrix, voice: us
         _ => false,
     }
 }
+/// See [`Matrix::reset_voice`]. False for a voice that is not there, and for null.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_matrix_reset_voice(matrix: *mut dspr_matrix, voice: usize) -> bool {
+    unsafe { matrix.as_mut() }.is_some_and(|matrix| matrix.0.reset_voice(voice))
+}
 /// See [`Matrix::add`]. `frames` and `sum` must not have a common part.
 #[no_mangle]
 pub unsafe extern "C" fn dspr_matrix_add(matrix: *mut dspr_matrix, frames: *const f32, sum: *mut f32, count: usize) {
@@ -538,6 +584,7 @@ pub unsafe extern "C" fn dspr_matrix_free(matrix: *mut dspr_matrix) {
 }
 
 trait Ball {
+    fn reset_voice(&mut self, voice: usize) -> bool;
     fn move_to(&mut self, voice: usize, side: f64, gain: f32, samples: u32) -> bool;
     unsafe fn add(&mut self, frames: *const f32, stereo: *mut f32, count: usize);
     fn reset(&mut self);
@@ -547,6 +594,12 @@ impl<const N: usize> Ball for Head<N>
 where
     Voices: Width<N>,
 {
+    fn reset_voice(&mut self, voice: usize) -> bool {
+        if voice < N {
+            Head::reset_voice(self, voice);
+        }
+        voice < N
+    }
     fn move_to(&mut self, voice: usize, side: f64, gain: f32, samples: u32) -> bool {
         if voice < N {
             Head::move_to(self, voice, side, gain, samples);
@@ -589,6 +642,11 @@ pub unsafe extern "C" fn dspr_head_reset(head: *mut dspr_head) {
         head.0.reset();
     }
 }
+/// See [`Head::reset_voice`]. False for a voice that is not there, and for null.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_head_reset_voice(head: *mut dspr_head, voice: usize) -> bool {
+    unsafe { head.as_mut() }.is_some_and(|head| head.0.reset_voice(voice))
+}
 /// Ends a head. Null is allowed.
 #[no_mangle]
 pub unsafe extern "C" fn dspr_head_free(head: *mut dspr_head) {
@@ -612,6 +670,7 @@ pub struct dspr_sound {
 }
 
 trait Plays {
+    fn reset_voice(&mut self, voice: usize) -> bool;
     fn move_to(&mut self, voice: usize, speed: f64, samples: u32) -> bool;
     fn needs(&self, voice: usize, outputs: usize) -> usize;
     fn ahead(&self) -> usize;
@@ -623,6 +682,12 @@ impl<const N: usize> Plays for Resampler<N>
 where
     Voices: Width<N>,
 {
+    fn reset_voice(&mut self, voice: usize) -> bool {
+        if voice < N {
+            Resampler::reset_voice(self, voice);
+        }
+        voice < N
+    }
     fn move_to(&mut self, voice: usize, speed: f64, samples: u32) -> bool {
         if voice < N {
             Resampler::move_to(self, voice, speed, samples);
@@ -694,6 +759,11 @@ pub unsafe extern "C" fn dspr_resampler_reset(resampler: *mut dspr_resampler) {
         resampler.0.reset();
     }
 }
+/// See [`Resampler::reset_voice`]. False for a voice that is not there, and for null.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_resampler_reset_voice(resampler: *mut dspr_resampler, voice: usize) -> bool {
+    unsafe { resampler.as_mut() }.is_some_and(|resampler| resampler.0.reset_voice(voice))
+}
 /// Ends a resampler. Null is allowed.
 #[no_mangle]
 pub unsafe extern "C" fn dspr_resampler_free(resampler: *mut dspr_resampler) {
@@ -745,6 +815,7 @@ pub unsafe extern "C" fn dspr_doppler(
 }
 
 trait Hears {
+    fn reset_voice(&mut self, voice: usize) -> bool;
     fn move_to(&mut self, voice: usize, toward: [f64; 3], gain: f32, samples: u32) -> bool;
     unsafe fn add(&mut self, frames: *const f32, stereo: *mut f32, count: usize);
     unsafe fn add_to_buses(&mut self, frames: *const f32, buses: *mut f32, count: usize);
@@ -755,6 +826,12 @@ impl<const N: usize> Hears for Ears<N>
 where
     Voices: Width<N>,
 {
+    fn reset_voice(&mut self, voice: usize) -> bool {
+        if voice < N {
+            Ears::reset_voice(self, voice);
+        }
+        voice < N
+    }
     fn move_to(&mut self, voice: usize, toward: [f64; 3], gain: f32, samples: u32) -> bool {
         if voice < N {
             Ears::move_to(self, voice, toward, gain, samples);
@@ -811,6 +888,11 @@ pub unsafe extern "C" fn dspr_ears_reset(ears: *mut dspr_ears) {
     if let Some(ears) = unsafe { ears.as_mut() } {
         ears.0.reset();
     }
+}
+/// See [`Ears::reset_voice`]. False for a voice that is not there, and for null.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_ears_reset_voice(ears: *mut dspr_ears, voice: usize) -> bool {
+    unsafe { ears.as_mut() }.is_some_and(|ears| ears.0.reset_voice(voice))
 }
 /// Ends it. Null is allowed.
 #[no_mangle]

@@ -44,6 +44,8 @@ static int around(void) {
     int differ = memcmp(direct, shared, sizeof direct) != 0;
     float loudest = 0;
     for (i = 0; i < 256 * 2; i++) if (direct[i] > loudest) loudest = direct[i];
+    /* The second voice gets another sound: make that one voice new in each object. */
+    if (!dspr_resampler_reset_voice(speeds, 1) || !dspr_ears_reset_voice(one, 1)) differ = 1;
     dspr_ear_filters_free(filters);
     dspr_ears_free(other);
     dspr_ears_free(one);

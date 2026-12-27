@@ -12,6 +12,7 @@ The bits of all results of 0.3.0 stay the same.
 - New: `Head` and `Ears`, for voices around a listener with headphones. The numbers of `Ears` come from the SADIE II database.
 - New: `EarFilters`, one bank of filters for any number of `Ears`, for more than 16 voices.
 - All of them have a C interface.
+- New: `reset_voice` in every type with several voices, those of 0.3.0 too: one voice as new, the others as they were. In C `dspr_reset_voice` and its kind.
 
 ## 0.3.0
 

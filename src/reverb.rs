@@ -452,3 +452,21 @@ where
         self.set.finish();
     }
 }
+
+impl<const N: usize> Reverb<N> {
+    /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another sound.
+    /// Its settings stay, and a move of them ends at its target. No memory is asked for, so it may be called from the thread of the sound.
+    /// Its tail ends at once, which is heard if it was still loud.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn reset_voice(&mut self, voice: usize) {
+        assert!(voice < N, "there is no such voice");
+        // Four voices share a ring, sample by sample; with fewer each has its own.
+        let wide = if N < 4 { 1 } else { 4 };
+        let ring = &mut self.rings[voice / wide * wide * self.length..][..wide * self.length];
+        ring.iter_mut().skip(voice % wide).step_by(wide).for_each(|sample| *sample = 0.0);
+        self.low.iter_mut().for_each(|low| low[voice] = 0.0);
+        self.set.finish_voice(voice);
+    }
+}

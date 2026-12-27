@@ -80,6 +80,11 @@ impl<const N: usize> Lines<N> {
         self.at += count;
     }
 
+    /// The past of one voice becomes silence; the place where all voices write stays.
+    pub fn clear_voice(&mut self, voice: usize) {
+        self.rows[voice * self.length..][..self.length].fill(0.0);
+    }
+
     pub fn clear(&mut self) {
         self.rows.fill(0.0);
         self.at = self.keep;

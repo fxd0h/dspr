@@ -75,10 +75,12 @@ where
         resampler.move_to(0, 2.0, 300);
         resampler.process(&[&input; N], block);
         resampler.process_plain(&[&input[..100]; N], block);
+        resampler.reset_voice(0);
         resampler.reset();
         head.move_to(0, 1.0, 0.5, 300);
         head.add(block, &mut sum);
         head.add_plain(block, &mut sum);
+        head.reset_voice(0);
         head.reset();
         ears.move_to(0, space::direction([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0; 3]), 0.5, 300);
         ears.add(block, &mut sum);
@@ -88,9 +90,22 @@ where
         filters.add(&buses, &mut sum);
         filters.add_plain(&buses, &mut sum);
         filters.reset();
+        ears.reset_voice(0);
         ears.reset();
         mixer.add(block, &mut sum);
         mixer.add_plain(block, &mut sum);
+        mixer.reset_voice(0);
+        biquad.reset_voice(0);
+        one_pole.reset_voice(0);
+        envelope.reset_voice(0);
+        comb.reset_voice(0);
+        svf.reset_voice(0);
+        gain.reset_voice(0);
+        delay.reset_voice(0);
+        compressor.reset_voice(0);
+        limiter.reset_voice(0);
+        all_pass.reset_voice(0);
+        reverb.reset_voice(0);
         let effects: [&mut dyn Effect<N>; 11] =
             [&mut biquad, &mut one_pole, &mut envelope, &mut comb, &mut svf, &mut gain, &mut delay, &mut compressor, &mut limiter, &mut all_pass, &mut reverb];
         for effect in effects {

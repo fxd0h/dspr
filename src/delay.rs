@@ -213,3 +213,17 @@ where
         self.set.finish();
     }
 }
+
+impl<const N: usize> Delay<N> {
+    /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another sound.
+    /// Its settings stay, and a move of them ends at its target. No memory is asked for, so it may be called from the thread of the sound.
+    /// If the voice was loud its output falls away at once, which is heard as a click: fade it out first.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn reset_voice(&mut self, voice: usize) {
+        let length = self.length + GUARD;
+        self.rings[voice * length..][..length].fill(0.0);
+        self.set.finish_voice(voice);
+    }
+}

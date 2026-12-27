@@ -108,6 +108,28 @@ FAULTS = [
     ("c_api.rs", "            _ => return core::ptr::null_mut(),\n        };", "            _ => Box::new(Of::<_, 1>($effect::<1>::new($($arg),*))),\n        };", ["wrong_calls_do_nothing"]),
     ("c_api.rs", "voice < N && self.0.take", "self.0.take", ["c_gives_the_bits_of_rust"]),
     ("effect.rs", "let mut part = [[0.0; N]; PART];", "let mut part = vec![[0.0; N]; PART];", ["processing_does_not_allocate"]),
+    ("biquad.rs", "self.past.iter_mut().for_each(|past| past[voice] = 0.0);", "self.past = [[0.0; N]; 4];", ["restart_biquad"]),
+    ("svf.rs", "self.set.finish_voice(voice);", "self.set.finish();", ["restart_svf"]),
+    ("one_pole.rs", "self.last[voice] = 0.0;", "self.last = [0.0; N];", ["restart_one_pole"]),
+    ("envelope.rs", "self.level[voice] = 0.0;", "", ["restart_envelope"]),
+    ("comb.rs", "self.rings[voice * self.length..][..self.length].fill(0.0);", "self.rings.fill(0.0);", ["restart_comb"]),
+    ("all_pass.rs", "self.rings[voice * self.length..][..self.length].fill(0.0);", "self.rings[voice..][..self.length].fill(0.0);", ["restart_all_pass"]),
+    ("delay.rs", "self.rings[voice * length..][..length].fill(0.0);", "self.rings[voice..][..length].fill(0.0);", ["restart_delay"]),
+    ("gain.rs", "self.set.finish_voice(voice);", "", ["restart_gain"]),
+    ("gain.rs", "self.set.finish_voice(voice); // every output of this voice", "self.set.finish();", ["restart_matrix"]),
+    ("compressor.rs", "self.level[voice] = 0.0;", "self.level = [0.0; N];", ["restart_compressor"]),
+    ("compressor.rs", "if !self.linked {", "if true {", ["restart_linked"]),
+    ("limiter.rs", "self.needs.iter_mut().for_each(|frame| frame[voice] = 1.0);", "", ["restart_limiter"]),
+    ("limiter.rs", "if !self.linked {", "if true {", ["restart_linked"]),
+    ("reverb.rs", ".step_by(wide).for_each", ".step_by(1).for_each", ["restart_reverb"]),
+    ("reverb.rs", "self.low.iter_mut().for_each(|low| low[voice] = 0.0);", "", ["restart_reverb"]),
+    ("resampler.rs", "self.past[voice * self.taps..][..self.taps].fill(0.0);", "", ["restart_resampler"]),
+    ("head.rs", "self.lines.clear_voice(voice);", "self.lines.clear();", ["restart_head"]),
+    ("ears.rs", "self.lines.clear_voice(voice);", "self.lines.clear();", ["restart_ears"]),
+    ("delay_line.rs", "self.rows[voice * self.length..][..self.length].fill(0.0);", "", ["restart_head", "restart_ears"]),
+    ("c_api.rs", "self.0.restart(voice);", "", ["c_makes_one_voice_new"]),
+    ("c_api.rs", "[space::Fall::Inverse, space::Fall::Linear,", "[space::Fall::Linear, space::Fall::Inverse,", ["c_converts_and_places_as_rust_does"]),
+    ("compressor.rs", 'assert!(voice < N, "there is no such voice");', "", ["restart_of_a_voice_that_is_not_there"]),
 ]
 # The module `block` and its tests exist on ARM64 only. A path from `..` on is a fault in the tests' own model.
 BLOCK_FAULTS = [
@@ -170,7 +192,7 @@ def run():
     text = r.stdout + r.stderr
     if "could not compile" in text or "test result" not in text:
         sys.exit("does not build:\n" + text[-3000:])
-    return dict(re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (ok|FAILED)", text, re.M))
+    return dict(re.findall(r"^test (?:\w+::)*(\w+)(?: - should panic)? \.\.\. (ok|FAILED)", text, re.M))
 
 
 # copyfile gives the copies a new date. With the old one cargo would keep the last fault of an earlier run in its build.

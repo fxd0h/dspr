@@ -100,6 +100,7 @@ What stays open: the bits of a result that is not a number, and, outside the mod
 - The reverb's time at low and high tones, its density, its level, and the likeness of its two sides.
 - `Head` against the formulas of its paper; `Ears` for left and right, front and back, and the notch that climbs with the height; moves of all of them for clicks.
 - The C interface against the Rust one, and what it does with null pointers and wrong voices.
+- One voice made new in the middle of the sound, against a run that was left alone and against a new effect.
 - A counter in place of the memory allocator, which must not move while sound is processed.
 - `tools/faults.py` puts one fault after another into a copy of the library and expects the tests to fail each time. On GitHub the faults are shared
   among eight runs side by side, and one more run checks that all were found and that every test was made to fail.

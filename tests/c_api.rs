@@ -329,3 +329,37 @@ fn wrong_calls_do_nothing() {
         dspr_curve_free(null_mut());
     }
 }
+
+#[test]
+fn c_makes_one_voice_new() {
+    unsafe {
+        let settings = design::low_pass(48000.0, 300.0, 2.0);
+        let (handle, mut rust) = (dspr_biquad_new(4, settings), Biquad::<4>::new(settings));
+        let mut c: [[f32; 4]; 64] = core::array::from_fn(|n| [(n % 7) as f32; 4]);
+        let mut r = c;
+        dspr_process(handle, c.as_mut_ptr().cast(), 64);
+        rust.process(&mut r);
+        assert!(dspr_reset_voice(handle, 1) && !dspr_reset_voice(handle, 4) && !dspr_reset_voice(null_mut(), 0));
+        rust.reset_voice(1);
+        dspr_process(handle, c.as_mut_ptr().cast(), 64);
+        rust.process(&mut r);
+        assert_eq!(c, r);
+        dspr_free(handle);
+
+        let mixer = dspr_mixer_new(2, 1.0, 1.0);
+        let matrix = dspr_matrix_new(2, 2, [1.0f32; 2].as_ptr());
+        let head = dspr_head_new(2, 48000.0, 0.09);
+        let ears = dspr_ears_new(2, 48000.0, 0);
+        let resampler = dspr_resampler_new(2, 3, 1.0);
+        assert!(dspr_mixer_reset_voice(mixer, 1) && !dspr_mixer_reset_voice(mixer, 2) && !dspr_mixer_reset_voice(null_mut(), 0));
+        assert!(dspr_matrix_reset_voice(matrix, 1) && !dspr_matrix_reset_voice(matrix, 2) && !dspr_matrix_reset_voice(null_mut(), 0));
+        assert!(dspr_head_reset_voice(head, 1) && !dspr_head_reset_voice(head, 2) && !dspr_head_reset_voice(null_mut(), 0));
+        assert!(dspr_ears_reset_voice(ears, 1) && !dspr_ears_reset_voice(ears, 2) && !dspr_ears_reset_voice(null_mut(), 0));
+        assert!(dspr_resampler_reset_voice(resampler, 1) && !dspr_resampler_reset_voice(resampler, 2) && !dspr_resampler_reset_voice(null_mut(), 0));
+        dspr_mixer_free(mixer);
+        dspr_matrix_free(matrix);
+        dspr_head_free(head);
+        dspr_ears_free(ears);
+        dspr_resampler_free(resampler);
+    }
+}

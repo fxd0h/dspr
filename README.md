@@ -153,6 +153,32 @@ cargo run --release --example equalize_wav in.wav out.wav
 
 [examples/how_many_voices.rs](https://github.com/fxd0h/dspr/blob/main/examples/how_many_voices.rs) tells how many voices one core of your machine carries.
 
+## One voice made new
+
+When a voice gets another sound, `reset_voice` makes that one voice as new and leaves the others as they are, bit for bit:
+
+```rust
+use dspr::{Effect, Quality, Resampler, Comb};
+
+let mut speeds = Resampler::<4>::new(Quality::Good, 1.0);
+let mut echo = Comb::<4>::new(4800, 100.0, 0.5);
+let (sound, mut block) = ([0.25f32; 1000], [[0.0f32; 4]; 256]);
+speeds.process(&[&sound; 4], &mut block);
+echo.process(&mut block);
+speeds.reset_voice(2);                          // the third voice forgets what it has heard; its place begins anew
+echo.reset_voice(2);
+```
+
+Every type with several voices has it, and in C `dspr_reset_voice` and its kind. It asks for no memory, so the thread of the sound may call it.
+
+- The settings stay, and a move of them ends at its target.
+- The voice's output falls to what a new voice gives. If it was loud this is heard as a click: fade it to silence first.
+- A voice of a `Resampler` begins exactly on a sample, never between two. Set its place in the sound yourself.
+- `Head` and `Ears` pass all voices together through filters. What a voice has already sent there cannot be taken out: it dies away within a few
+  milliseconds.
+- A linked `Compressor` or `Limiter` keeps its gain, which belongs to all voices; the limiter drops the voice's waiting sound.
+- A `Limiter` that is not linked leaves a voice as one that has heard only silence, which is a new one to within the rounding of its running mean.
+
 ## Blocks of 256 samples on ARM64
 
 A single voice in a filter mostly waits for its own last output. The module `block`, behind the feature of the same name, puts the formula of the biquad and

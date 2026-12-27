@@ -119,3 +119,14 @@ where
         self.level = [0.0; N];
     }
 }
+
+impl<const N: usize> Envelope<N> {
+    /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another sound.
+    /// The level of the voice is 0 again. Its settings stay. No memory is asked for, so it may be called from the thread of the sound.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn reset_voice(&mut self, voice: usize) {
+        self.level[voice] = 0.0;
+    }
+}

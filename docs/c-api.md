@@ -27,6 +27,8 @@ dspr_free(filter);
 - Every effect has a `_new` function and one for new settings. `dspr_process`, `dspr_process_planar`, `dspr_reset` and `dspr_free` work for all.
 - `_new` gives `NULL` if the number of voices is not 1, 2, 4, 8 or 16. A setting gives `false` for a voice that is not there, or if it belongs
   to another kind of effect.
+- `dspr_reset_voice` makes one voice as new and leaves the others; `dspr_mixer_`, `dspr_matrix_`, `dspr_resampler_`, `dspr_head_` and `dspr_ears_reset_voice`
+  do the same for those objects. Fade a loud voice out first.
 - Only `_new` and `_free` touch the memory allocator. Do not call them in the audio thread.
 - One effect belongs to one thread at a time.
 
