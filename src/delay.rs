@@ -47,7 +47,7 @@ const GUARD: usize = 8;
 
 /// The curve through a, b, c and d (newest first) at the place t from b to c.
 #[inline(always)]
-fn between<L: Lanes>([d, c, b, a]: [L; 4], t: L) -> L {
+pub(crate) fn between<L: Lanes>([d, c, b, a]: [L; 4], t: L) -> L {
     let c1 = L::splat(0.5).mul(c.sub(a));
     let c3 = L::splat(1.5).fused(b.sub(c), L::splat(0.5).mul(d.sub(a)));
     let c2 = a.sub(b).add(c1.sub(c3));
@@ -211,5 +211,19 @@ where
         self.rings.fill(0.0);
         self.at = 0;
         self.set.finish();
+    }
+}
+
+impl<const N: usize> Delay<N> {
+    /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another sound.
+    /// Its settings stay, and a move of them ends at its target. No memory is asked for, so it may be called from the thread of the sound.
+    /// If the voice was loud its output falls away at once, which is heard as a click: fade it out first.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn reset_voice(&mut self, voice: usize) {
+        let length = self.length + GUARD;
+        self.rings[voice * length..][..length].fill(0.0);
+        self.set.finish_voice(voice);
     }
 }

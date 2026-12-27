@@ -9,9 +9,14 @@
 //! | [`OnePole`] | the simplest low-pass, and smoothing of control values |
 //! | [`Envelope`] | follows the level of a sound, with a time to rise and a time to fall |
 //! | [`Svf`] | second-order filter whose settings may move while it runs |
-//! | [`Gain`], [`Mixer`] | volume of each voice, and the way into a stereo sum, both moving without clicks |
+//! | [`Gain`], [`Mixer`], [`Matrix`] | volume of each voice, and the way into a stereo sum or one with any number of outputs, all moving without clicks |
+//! | [`samples`] | from and to whole numbers of 16 and 24 bits |
 //! | [`Delay`] | delay that may lie between two samples and may move |
 //! | [`Comb`] | feedback comb: a delay whose output goes back in |
+//! | [`Resampler`] | plays each voice at a speed of its own, which may move: another sample rate, another pitch |
+//! | [`AllPass`], [`Reverb`] | an all-pass with a delay, and a room made of such parts |
+//! | [`space`] | how loud a sound is over a distance, its pitch when it moves, and its side |
+//! | [`Head`], [`Ears`] | put voices around a listener with headphones: left and right, or with height, front and back too; [`EarFilters`] for more than 16 voices |
 //! | [`Compressor`], [`Limiter`] | turn loud parts down; keep every sample below a ceiling |
 //! | [`Curve`] | reads values from a drawn curve, such as volume over distance |
 //! | [`block`](https://docs.rs/dspr/latest/dspr/block/index.html) | functions for fixed blocks of 256 samples, quicker for filters of one voice; ARM64 only, with the feature `block` |
@@ -53,12 +58,13 @@
 //!
 //! # In the audio thread
 //!
-//! Processing calls and settings do not allocate, lock or wait. Only the `new` of [`Comb`], [`Delay`], [`Limiter`] and
-//! [`Curve`] allocates. A NaN or an infinity in the
+//! Processing calls and settings do not allocate, lock or wait. Only the `new` of [`Comb`], [`Delay`], [`AllPass`], [`Reverb`],
+//! [`Resampler`], [`Head`], [`Ears`], [`EarFilters`], [`Limiter`] and [`Curve`] allocates. A NaN or an infinity in the
 //! input stays in the memory of a filter until [`Effect::reset`].
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+mod all_pass;
 mod biquad;
 #[cfg(all(feature = "block", target_arch = "aarch64"))]
 pub mod block;
@@ -68,32 +74,46 @@ mod comb;
 mod compressor;
 mod curve;
 mod delay;
+mod delay_line;
 pub mod design;
+mod ears;
+mod ears_table;
 mod effect;
 mod envelope;
 pub mod frames;
 mod gain;
+mod head;
+mod kernel;
 mod lanes;
 mod limiter;
 mod math;
 mod one_pole;
 mod ramp;
+mod resampler;
+mod reverb;
+pub mod samples;
+pub mod space;
 mod svf;
 
 #[doc = include_str!("../docs/how-it-works.md")]
 pub mod how_it_works {}
 
+pub use all_pass::AllPass;
 pub use biquad::Biquad;
 pub use comb::Comb;
 pub use compressor::{Compressor, CompressorSettings};
 pub use curve::{Curve, CurveError};
 pub use delay::Delay;
+pub use ears::{EarFilters, Ears, Model};
 pub use effect::Effect;
 pub use envelope::Envelope;
-pub use gain::{pan, Gain, Mixer};
+pub use gain::{pan, Gain, Matrix, Mixer};
+pub use head::Head;
 pub use lanes::{Voices, Width};
 pub use limiter::Limiter;
 pub use one_pole::OnePole;
+pub use resampler::{Looped, Quality, Resampler};
+pub use reverb::{Reverb, ReverbSettings};
 pub use svf::Svf;
 
 /// The code blocks of the README are compiled as tests.

@@ -176,3 +176,18 @@ where
         self.level = [0.0; N];
     }
 }
+
+impl<const N: usize> Compressor<N> {
+    /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another sound.
+    /// Its settings stay. No memory is asked for, so it may be called from the thread of the sound.
+    /// With [`link`](Compressor::link) the level belongs to all voices together and stays: there is nothing of one voice to forget.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn reset_voice(&mut self, voice: usize) {
+        assert!(voice < N, "there is no such voice");
+        if !self.linked {
+            self.level[voice] = 0.0;
+        }
+    }
+}

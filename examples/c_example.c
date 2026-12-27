@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
  *
- * Four voices through one filter, a limiter and a mixer, and a check that the plain form gives the same bits. Builds as C and as C++.
+ * Four voices through one filter, a limiter and a mixer, and a check that the plain form gives the same bits. Then four sounds at other speeds, one of
+ * them in a loop, around a listener with headphones, once directly and once through a shared bank of filters. Builds as C and as C++.
  *
  *     cargo rustc --release --features c-api --crate-type staticlib
  *     cc -Iinclude examples/c_example.c target/release/libdspr.a -lm -o target/c_example
@@ -12,6 +13,47 @@
 #include <string.h>
 
 enum { VOICES = 4, FRAMES = 480 };
+
+/* Four sounds through a resampler and `Ears`. With one bank of filters for many dspr_ears, more than 16 voices cost the filters only once. */
+static int around(void) {
+    static float sound[1000], voices[256 * VOICES], direct[256 * 2], shared[256 * 2], buses[256 * 16];
+    const double toward[VOICES][3] = {{-1, 0, 0}, {1, 0, 0}, {0, 1, 1}, {0, 0, -1}}; /* right, up, front */
+    dspr_sound sounds[VOICES];
+    size_t at[VOICES] = {0}, i, voice;
+    for (i = 0; i < 1000; i++) sound[i] = (float)(int)(i % 100) / 100.0f - 0.5f;
+    for (voice = 0; voice < VOICES; voice++) {
+        sounds[voice].samples = sound;
+        sounds[voice].length = 1000;
+        sounds[voice].loop_start = 0;
+        sounds[voice].loop_end = voice == 0 ? 1000 : 0;
+    }
+
+    dspr_resampler* speeds = dspr_resampler_new(VOICES, DSPR_GOOD, 1.0);
+    dspr_ears* one = dspr_ears_new(VOICES, 48000, DSPR_KU100);
+    dspr_ears* other = dspr_ears_new(VOICES, 48000, DSPR_KU100);
+    dspr_ear_filters* filters = dspr_ear_filters_new(48000, DSPR_KU100);
+    dspr_resampler_move_to(speeds, 0, 1.3, 4800);
+    for (voice = 0; voice < VOICES; voice++) {
+        dspr_ears_move_to(one, voice, &toward[voice], 0.5f, 256);
+        dspr_ears_move_to(other, voice, &toward[voice], 0.5f, 256);
+    }
+    dspr_resampler_process(speeds, sounds, at, voices, 256);
+    dspr_ears_add(one, voices, direct, 256);
+    dspr_ears_add_to_buses(other, voices, buses, 256);
+    dspr_ear_filters_add(filters, buses, shared, 256);
+    int differ = memcmp(direct, shared, sizeof direct) != 0;
+    float loudest = 0;
+    for (i = 0; i < 256 * 2; i++) if (direct[i] > loudest) loudest = direct[i];
+    /* The second voice gets another sound: make that one voice new in each object. */
+    if (!dspr_resampler_reset_voice(speeds, 1) || !dspr_ears_reset_voice(one, 1)) differ = 1;
+    dspr_ear_filters_free(filters);
+    dspr_ears_free(other);
+    dspr_ears_free(one);
+    dspr_resampler_free(speeds);
+    if (differ || loudest <= 0) return puts("the two ways to the ears differ, or are silent"), 1;
+    printf("around the listener: loudest sample %.3f\n", loudest);
+    return 0;
+}
 
 int main(void) {
     static float block[FRAMES * VOICES], again[FRAMES * VOICES], stereo[FRAMES * 2];
@@ -42,5 +84,5 @@ int main(void) {
     dspr_mixer_free(mixer);
     dspr_free(limiter);
     dspr_free(filter);
-    return 0;
+    return around();
 }

@@ -32,6 +32,7 @@ mkdir -p "$out"
 "$cargo" run --release --quiet --example equalize_wav -- --make "$out/in.wav"
 "$cargo" run --release --quiet --example equalize_wav -- "$out/in.wav" "$out/out.wav"
 "$cargo" run --release --quiet --example how_many_voices
+"$cargo" run --release --quiet --example around -- "$out/around.wav"
 
 step "C, C++ and Swift"
 "$cargo" rustc --release --lib --features c-api --crate-type staticlib --quiet

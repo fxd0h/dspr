@@ -107,7 +107,99 @@ where
         assert_eq!(dspr_latency(handle), rust.latency());
         check(handle, rust);
 
+        let handle = dspr_all_pass_new(N, 500, 20, 0.5);
+        assert!(dspr_all_pass_set(handle, last, 499, -0.5) && !dspr_all_pass_set(handle, N, 5, 0.0));
+        let mut rust = AllPass::<N>::new(500, 20, 0.5);
+        rust.set(last, 499, -0.5);
+        check(handle, rust);
+
+        let (one, two) = (ReverbSettings::default(), ReverbSettings { time: 0.2, other_side: true, ..Default::default() });
+        let handle = dspr_reverb_new(N, 8000.0, 0.2, 0.001, one);
+        assert!(dspr_reverb_move_to(handle, last, two, 700));
+        let mut rust = Reverb::<N>::new(8000.0, 0.2, 0.001, one);
+        rust.move_to(last, two, 700);
+        check(handle, rust);
+
         let voices: Vec<[f32; N]> = Random(4).block(0, 300);
+
+        let mut sums = [vec![[0.5f32; 6]; 300], vec![[0.5f32; 6]; 300]];
+        let gains = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6];
+        let matrix = dspr_matrix_new(N, 6, [0.5; 6].as_ptr());
+        assert!(dspr_matrix_move_to(matrix, last, gains.as_ptr(), 100) && !dspr_matrix_move_to(matrix, N, gains.as_ptr(), 0));
+        dspr_matrix_add(matrix, voices.as_ptr().cast(), sums[0].as_mut_ptr().cast(), 300);
+        dspr_matrix_free(matrix);
+        let mut rust = Matrix::<N, 6>::new([0.5; 6]);
+        rust.move_to(last, gains, 100);
+        rust.add(&voices, &mut sums[1]);
+        assert_same("matrix", &sums[0], &sums[1]);
+
+        let mut sums = [vec![[0.5f32; 2]; 300], vec![[0.5f32; 2]; 300]];
+        let head = dspr_head_new(N, 48000.0, 0.09);
+        let mut rust = Head::<N>::new(48000.0, 0.09);
+        for _ in 0..2 {
+            assert!(dspr_head_move_to(head, last, 0.7, 0.5, 100) && !dspr_head_move_to(head, N, 0.0, 1.0, 0));
+            dspr_head_add(head, voices.as_ptr().cast(), sums[0].as_mut_ptr().cast(), 300);
+            rust.move_to(last, 0.7, 0.5, 100);
+            rust.add(&voices, &mut sums[1]);
+            assert_same("head", &sums[0], &sums[1]);
+            dspr_head_reset(head);
+            rust.reset();
+        }
+        dspr_head_free(head);
+
+        let ears = dspr_ears_new(N, 48000.0, 1);
+        let mut rust = Ears::<N>::new(48000.0, Model::Kemar);
+        let (mut toward, x, y, z) = ([0.0; 3], [1.0, 0.0, 0.2], [0.0, 1.0, 0.0], [2.0, 3.0, 4.0]);
+        dspr_direction(&x, &y, &x, &z, &mut toward);
+        assert_eq!(toward, space::direction(x, y, x, z));
+        for _ in 0..2 {
+            assert!(dspr_ears_move_to(ears, last, &toward, 0.5, 100) && !dspr_ears_move_to(ears, N, &toward, 1.0, 0));
+            dspr_ears_add(ears, voices.as_ptr().cast(), sums[0].as_mut_ptr().cast(), 300);
+            rust.move_to(last, toward, 0.5, 100);
+            rust.add(&voices, &mut sums[1]);
+            assert_same("ears", &sums[0], &sums[1]);
+            dspr_ears_reset(ears);
+            rust.reset();
+        }
+        let (filters, mut rust_filters) = (dspr_ear_filters_new(48000.0, 1), EarFilters::new(48000.0, Model::Kemar));
+        for _ in 0..2 {
+            let mut buses = [vec![[0.0f32; 16]; 300], vec![[0.0f32; 16]; 300]];
+            dspr_ears_add_to_buses(ears, voices.as_ptr().cast(), buses[0].as_mut_ptr().cast(), 300);
+            rust.add_to_buses(&voices, &mut buses[1]);
+            assert_same("buses", &buses[0], &buses[1]);
+            dspr_ear_filters_add(filters, buses[0].as_ptr().cast(), sums[0].as_mut_ptr().cast(), 300);
+            rust_filters.add(&buses[1], &mut sums[1]);
+            assert_same("filters", &sums[0], &sums[1]);
+            dspr_ear_filters_reset(filters);
+            rust_filters.reset();
+        }
+        dspr_ear_filters_free(filters);
+        dspr_ears_free(ears);
+
+        let sound: Vec<f32> = Random(5).block::<1>(0, 200).into_iter().flatten().collect();
+        for (number, quality) in [Quality::Linear, Quality::Cubic, Quality::Quick, Quality::Good, Quality::Fine].into_iter().enumerate() {
+            let c = dspr_resampler_new(N, number as u32, 0.9);
+            let mut rust = Resampler::<N>::new(quality, 0.9);
+            assert!(dspr_resampler_move_to(c, last, 1.5, 50) && !dspr_resampler_move_to(c, N, 1.0, 0));
+            rust.move_to(last, 1.5, 50);
+            assert_eq!((dspr_resampler_needs(c, last, 77), dspr_resampler_needs(c, N, 77)), (rust.needs(last, 77), 0));
+            assert_eq!(dspr_resampler_ahead(c), rust.ahead());
+            let mut sounds = [dspr_sound { samples: sound.as_ptr(), length: 200, loop_start: 0, loop_end: 0 }; N];
+            let mut looped = [Looped::once(&sound); N];
+            (sounds[last].loop_start, sounds[last].loop_end) = (30, 99);
+            (looped[last].start, looped[last].end) = (30, 99);
+            for _ in 0..2 {
+                let (mut at, mut a, mut b) = ([[0; N]; 2], vec![[0.0f32; N]; 300], vec![[0.0f32; N]; 300]);
+                dspr_resampler_process(c, sounds.as_ptr(), at[0].as_mut_ptr(), a.as_mut_ptr().cast(), 300);
+                rust.process_loops(&looped, &mut at[1], &mut b);
+                assert_same("resampler", &a, &b);
+                assert_eq!(at[0], at[1]);
+                dspr_resampler_reset(c);
+                rust.reset();
+            }
+            dspr_resampler_free(c);
+        }
+
         let mut sums = [vec![[0.5f32; 2]; 300], vec![[0.5f32; 2]; 300]];
         let mixer = dspr_mixer_new(N, 0.5, 0.25);
         let mut gains = [0.0; 2];
@@ -145,8 +237,76 @@ fn c_gives_the_bits_of_rust() {
 }
 
 #[test]
+fn c_converts_and_places_as_rust_does() {
+    let from: Vec<f32> = Random(6).block::<1>(1, 100).into_iter().flatten().collect();
+    macro_rules! same {
+        ($to_c:ident $to:ident $from_c:ident $from:ident $zero:expr) => {
+            let (mut a, mut b, mut c, mut d) = ([$zero; 100], [$zero; 100], [0f32; 100], [0f32; 100]);
+            unsafe {
+                $to_c(from.as_ptr(), a.as_mut_ptr(), 100);
+                $from_c(a.as_ptr(), c.as_mut_ptr(), 100);
+                $to_c(from.as_ptr(), null_mut(), 100);
+                $from_c(null(), c.as_mut_ptr(), 100);
+            }
+            samples::$to(&from, &mut b);
+            samples::$from(&b, &mut d);
+            assert!(a == b && c == d);
+        };
+    }
+    same!(dspr_to_i16 to_i16 dspr_from_i16 from_i16 0i16);
+    same!(dspr_to_i24 to_i24 dspr_from_i24 from_i24 [0u8; 3]);
+    same!(dspr_to_i24_in_32 to_i24_in_32 dspr_from_i24_in_32 from_i24_in_32 0i32);
+    use space::{doppler, Distance, Fall};
+    for (n, fall) in [Fall::Inverse, Fall::Linear, Fall::Power].into_iter().enumerate() {
+        assert_eq!(dspr_distance_gain(n as u32, 2.0, 50.0, 0.7, 9.0), Distance { fall, nearest: 2.0, farthest: 50.0, rolloff: 0.7 }.gain(9.0));
+    }
+    assert_eq!(dspr_distance_gain(3, 2.0, 50.0, 0.7, 9.0), 1.0);
+    let [a, b, c, d] = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 10.0], [-3.0, 2.0, 1.0]];
+    assert_eq!(unsafe { dspr_doppler(343.0, &a, &b, &c, &d) }, doppler(343.0, a, b, c, d));
+    assert_eq!(unsafe { dspr_doppler(343.0, null(), &b, &c, &d) }, 1.0);
+}
+
+#[test]
 fn wrong_calls_do_nothing() {
     unsafe {
+        let gains = [0.0f32; 8];
+        for voices in [0, 3, 32] {
+            assert!(dspr_matrix_new(voices, 2, gains.as_ptr()).is_null());
+            assert!(dspr_head_new(voices, 48000.0, 0.1).is_null());
+            assert!(dspr_resampler_new(voices, 0, 1.0).is_null());
+        }
+        assert!(dspr_matrix_new(1, 3, gains.as_ptr()).is_null() && dspr_matrix_new(1, 2, null()).is_null() && dspr_resampler_new(1, 5, 1.0).is_null());
+        let (none, mut at, mut frames) = (null_mut(), [0; 1], [0.0; 4]);
+        assert!(!dspr_matrix_move_to(none, 0, gains.as_ptr(), 0));
+        dspr_matrix_add(none, gains.as_ptr(), frames.as_mut_ptr(), 1);
+        dspr_matrix_free(none);
+        assert!(!dspr_head_move_to(null_mut(), 0, 0.0, 0.0, 0));
+        dspr_head_add(null_mut(), gains.as_ptr(), frames.as_mut_ptr(), 1);
+        dspr_head_reset(null_mut());
+        dspr_head_free(null_mut());
+        assert!(dspr_ears_new(3, 48000.0, 0).is_null() && dspr_ears_new(1, 48000.0, 2).is_null());
+        assert!(!dspr_ears_move_to(null_mut(), 0, &[0.0; 3], 0.0, 0));
+        dspr_ears_add(null_mut(), gains.as_ptr(), frames.as_mut_ptr(), 1);
+        dspr_ears_add_to_buses(null_mut(), gains.as_ptr(), frames.as_mut_ptr(), 1);
+        assert!(dspr_ear_filters_new(48000.0, 2).is_null());
+        dspr_ear_filters_add(null_mut(), gains.as_ptr(), frames.as_mut_ptr(), 1);
+        dspr_ear_filters_reset(null_mut());
+        dspr_ear_filters_free(null_mut());
+        dspr_ears_reset(null_mut());
+        dspr_ears_free(null_mut());
+        dspr_direction(null(), &[0.0; 3], &[0.0; 3], &[0.0; 3], null_mut());
+        assert!(!dspr_resampler_move_to(null_mut(), 0, 1.0, 0));
+        assert_eq!((dspr_resampler_needs(null(), 0, 9), dspr_resampler_ahead(null())), (0, 0));
+        dspr_resampler_process(null_mut(), null(), at.as_mut_ptr(), frames.as_mut_ptr(), 4);
+        dspr_resampler_reset(null_mut());
+        dspr_resampler_free(null_mut());
+        let resampler = dspr_resampler_new(1, 1, 1.0);
+        dspr_resampler_process(resampler, null(), at.as_mut_ptr(), frames.as_mut_ptr(), 4);
+        let empty = dspr_sound { samples: null(), length: 9, loop_start: 0, loop_end: 9 };
+        dspr_resampler_process(resampler, &empty, at.as_mut_ptr(), frames.as_mut_ptr(), 4);
+        dspr_resampler_free(resampler);
+        assert_eq!((at, frames), ([0], [0.0; 4]));
+
         for voices in [0, 3, 5, 32, usize::MAX] {
             assert!(dspr_gain_new(voices, 1.0).is_null() && dspr_mixer_new(voices, 1.0, 1.0).is_null());
         }
@@ -167,5 +327,39 @@ fn wrong_calls_do_nothing() {
         dspr_reset(null_mut());
         dspr_mixer_free(null_mut());
         dspr_curve_free(null_mut());
+    }
+}
+
+#[test]
+fn c_makes_one_voice_new() {
+    unsafe {
+        let settings = design::low_pass(48000.0, 300.0, 2.0);
+        let (handle, mut rust) = (dspr_biquad_new(4, settings), Biquad::<4>::new(settings));
+        let mut c: [[f32; 4]; 64] = core::array::from_fn(|n| [(n % 7) as f32; 4]);
+        let mut r = c;
+        dspr_process(handle, c.as_mut_ptr().cast(), 64);
+        rust.process(&mut r);
+        assert!(dspr_reset_voice(handle, 1) && !dspr_reset_voice(handle, 4) && !dspr_reset_voice(null_mut(), 0));
+        rust.reset_voice(1);
+        dspr_process(handle, c.as_mut_ptr().cast(), 64);
+        rust.process(&mut r);
+        assert_eq!(c, r);
+        dspr_free(handle);
+
+        let mixer = dspr_mixer_new(2, 1.0, 1.0);
+        let matrix = dspr_matrix_new(2, 2, [1.0f32; 2].as_ptr());
+        let head = dspr_head_new(2, 48000.0, 0.09);
+        let ears = dspr_ears_new(2, 48000.0, 0);
+        let resampler = dspr_resampler_new(2, 3, 1.0);
+        assert!(dspr_mixer_reset_voice(mixer, 1) && !dspr_mixer_reset_voice(mixer, 2) && !dspr_mixer_reset_voice(null_mut(), 0));
+        assert!(dspr_matrix_reset_voice(matrix, 1) && !dspr_matrix_reset_voice(matrix, 2) && !dspr_matrix_reset_voice(null_mut(), 0));
+        assert!(dspr_head_reset_voice(head, 1) && !dspr_head_reset_voice(head, 2) && !dspr_head_reset_voice(null_mut(), 0));
+        assert!(dspr_ears_reset_voice(ears, 1) && !dspr_ears_reset_voice(ears, 2) && !dspr_ears_reset_voice(null_mut(), 0));
+        assert!(dspr_resampler_reset_voice(resampler, 1) && !dspr_resampler_reset_voice(resampler, 2) && !dspr_resampler_reset_voice(null_mut(), 0));
+        dspr_mixer_free(mixer);
+        dspr_matrix_free(matrix);
+        dspr_head_free(head);
+        dspr_ears_free(ears);
+        dspr_resampler_free(resampler);
     }
 }

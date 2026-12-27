@@ -6,7 +6,7 @@
 mod common;
 use common::*;
 use dspr::design::{Coefficients, OnePoleCoefficients, SvfCoefficients};
-use dspr::{Biquad, Comb, Compressor, CompressorSettings, Curve, Delay, Effect, Envelope, Gain, Limiter, Mixer, OnePole, Svf, Voices, Width};
+use dspr::*;
 
 /// An effect with any settings: five numbers for each voice.
 trait Case {
@@ -72,6 +72,14 @@ case!(Svfs, Svf, apart true, Svf::new(SvfCoefficients::low_pass(48000.0, 100.0, 
 case!(Gains, Gain, apart true, Gain::new(-0.0), |e, voice, [gain, time, ..]| e.move_to(voice, gain, samples(time)));
 case!(Delays, Delay, apart true, Delay::new(700, 5.0), |e, voice, [delay, short, time, ..]| {
     e.move_to(voice, if short > 0.0 { delay.abs() * 8.0 } else { delay.abs() * 1100.0 }, samples(time));
+});
+case!(AllPasses, AllPass, apart true, AllPass::new(700, 1, 0.0), |e, voice, [delay, gain, short, ..]| {
+    e.set(voice, if short > 0.0 { delay.abs() * 8.0 } else { delay.abs() * 1100.0 } as usize, gain * 1.1);
+});
+case!(Reverbs, Reverb, apart true, Reverb::new(8000.0, 0.3, 0.001, ReverbSettings::default()), |e, voice, [time, high, diffusion, side, move_for]| {
+    let [time, high, diffusion] = [time, high, diffusion].map(f64::from);
+    let settings = ReverbSettings { time, high_time: time * high, high: high * 9000.0, diffusion, other_side: side > 0.0 };
+    e.move_to(voice, settings, samples(move_for));
 });
 case!(Compressors, Compressor, apart false, Compressor::new(48000.0, CompressorSettings::default()), |e, voice, [a, b, c, d, f]| {
     e.link(a > 0.5);
@@ -197,6 +205,22 @@ fn delay() {
     check_all::<Delays>();
 }
 #[test]
+fn all_pass() {
+    check_all::<AllPasses>();
+}
+#[test]
+fn reverb() {
+    check_all::<Reverbs>();
+    // A small room at a low rate has delays of 2 samples, the shortest there are: the form that takes four samples at once must not be used then.
+    let mut fast = Reverb::<1>::new(1000.0, 0.1, 0.0, ReverbSettings::default());
+    let mut plain = fast.clone();
+    let mut heard: [[f32; 1]; 256] = core::array::from_fn(|n| [f32::from(n == 0)]);
+    let mut wanted = heard;
+    fast.process(&mut heard);
+    plain.process_plain(&mut wanted);
+    assert_eq!(heard.map(|x| x[0].to_bits()), wanted.map(|x| x[0].to_bits()));
+}
+#[test]
 fn compressor() {
     check_all::<Compressors>();
 }
@@ -205,24 +229,24 @@ fn limiter() {
     check_all::<Limiters>();
 }
 
-fn mix<const N: usize>()
+fn mix<const N: usize, const M: usize>()
 where
     Voices: Width<N>,
 {
     for round in 0..200 {
         let kind = round % KINDS;
         let mut r = Random(500 + round as u64);
-        let mut fast = Mixer::<N>::new([0.5, 0.25]);
+        let mut fast = Matrix::<N, M>::new([0.5; M]);
         let (mut plain, mut cut) = (fast.clone(), fast.clone());
         for _ in 0..4 {
             for v in 0..N {
-                let (gains, time) = ([r.value(kind), r.value(0)], samples(r.unit()));
+                let (gains, time) = ([0; M].map(|m| r.value(if m == 0 { kind } else { 0 })), samples(r.unit()));
                 for mixer in [&mut fast, &mut plain, &mut cut] {
                     mixer.move_to(v, gains, time);
                 }
             }
             let length = length(&mut r);
-            let (voices, before): (Vec<[f32; N]>, Vec<[f32; 2]>) = (r.block(kind, length), r.block(kind, length));
+            let (voices, before): (Vec<[f32; N]>, Vec<[f32; M]>) = (r.block(kind, length), r.block(kind, length));
             let mut a = before.clone();
             fast.add(&voices, &mut a);
             let mut b = before.clone();
@@ -241,11 +265,298 @@ where
 
 #[test]
 fn mixer() {
-    mix::<1>();
-    mix::<2>();
-    mix::<4>();
-    mix::<8>();
-    mix::<16>();
+    mix::<1, 1>();
+    mix::<1, 2>();
+    mix::<1, 6>();
+    mix::<2, 1>();
+    mix::<2, 2>();
+    mix::<2, 6>();
+    mix::<4, 1>();
+    mix::<4, 2>();
+    mix::<4, 6>();
+    mix::<8, 1>();
+    mix::<8, 2>();
+    mix::<8, 6>();
+    mix::<16, 1>();
+    mix::<16, 2>();
+    mix::<16, 6>();
+}
+
+const QUALITIES: [Quality; 5] = [Quality::Linear, Quality::Cubic, Quality::Quick, Quality::Good, Quality::Fine];
+
+fn resample<const N: usize>()
+where
+    Voices: Width<N>,
+{
+    for round in 0..160 {
+        let kind = round % KINDS;
+        let mut r = Random(700 + round as u64);
+        let quality = QUALITIES[r.below(5)];
+        let speed = r.unit() as f64 * 3.0;
+        let mut fast = Resampler::<N>::new(quality, speed);
+        let (mut plain, mut cut) = (fast.clone(), fast.clone());
+        let mut alone: Vec<Resampler<1>> = (0..N).map(|_| Resampler::<1>::new(quality, speed)).collect();
+        for part in 0..4 {
+            if part == 3 {
+                for resampler in [&mut fast, &mut plain, &mut cut] {
+                    resampler.reset();
+                }
+                alone.iter_mut().for_each(|alone| alone.reset());
+            }
+            // Sometimes all voices get one speed, or one from their beginning on: then they share their weights. Whole speeds have weights that stay.
+            let together = r.below(3) == 0;
+            let common = ([1.0, 2.0, 0.0, 0.7, 1.3][r.below(5)], samples(r.unit()) * r.below(2) as u32);
+            if together && r.below(2) == 0 {
+                for resampler in [&mut fast, &mut plain, &mut cut] {
+                    resampler.reset();
+                }
+                alone.iter_mut().for_each(|alone| alone.reset());
+                for (v, alone) in alone.iter_mut().enumerate() {
+                    for resampler in [&mut fast, &mut plain, &mut cut] {
+                        resampler.move_to(v, 1.1, 0);
+                    }
+                    alone.move_to(0, 1.1, 0);
+                }
+            }
+            for (v, alone) in alone.iter_mut().enumerate() {
+                let own = (if r.below(9) == 0 { r.value(5) } else { r.unit() * 4.0 } as f64, samples(r.unit()));
+                let own = if r.below(6) == 0 { (common.0, 0) } else { own };
+                let (speed, time) = if together { common } else { own };
+                for resampler in [&mut fast, &mut plain, &mut cut] {
+                    resampler.move_to(v, speed, time);
+                }
+                alone.move_to(0, speed, time);
+            }
+            let outputs = r.below(500);
+            // Some buffers end too early.
+            let input: Vec<Vec<f32>> = (0..N)
+                .map(|v| {
+                    let needs = fast.needs(v, outputs);
+                    let length = if r.below(3) == 0 { needs.min(r.below(300)) } else { needs + r.below(3) };
+                    (0..length.min(200_000)).map(|_| r.value(kind)).collect()
+                })
+                .collect();
+            let input: [&[f32]; N] = std::array::from_fn(|v| input[v].as_slice());
+            let (mut a, mut b) = (vec![[0.0; N]; outputs], vec![[0.0; N]; outputs]);
+            let needs: [usize; N] = std::array::from_fn(|v| fast.needs(v, outputs));
+            let taken = fast.process(&input, &mut a);
+            assert_eq!(taken, std::array::from_fn(|v| needs[v].min(input[v].len())));
+            assert_eq!(taken, plain.process_plain(&input, &mut b));
+            assert_same("fast and plain", &a, &b);
+            let (mut from, mut at) = ([0; N], 0);
+            while at < outputs {
+                let end = outputs.min(at + r.below(90));
+                // Exactly what it needs, so that the ends of buffers fall everywhere.
+                let part = std::array::from_fn(|v| &input[v][from[v]..(from[v] + cut.needs(v, end - at)).min(input[v].len())]);
+                let taken = cut.process(&part, &mut b[at..end]);
+                (0..N).for_each(|v| from[v] += taken[v]);
+                at = end;
+            }
+            assert_same("whole and cut", &a, &b);
+            for (v, alone) in alone.iter_mut().enumerate() {
+                let mut b = vec![[0.0]; outputs];
+                alone.process(&[input[v]], &mut b);
+                let a: Vec<[f32; 1]> = a.iter().map(|frame| [frame[v]]).collect();
+                assert_same("beside others and alone", &a, &b);
+            }
+        }
+    }
+}
+
+/// Loops of all lengths, against the plain form, cut, and against the loop written out.
+fn loops<const N: usize>()
+where
+    Voices: Width<N>,
+{
+    for round in 0..200 {
+        let mut r = Random(1100 + round as u64);
+        let mut fast = Resampler::<N>::new(QUALITIES[r.below(5)], r.unit().abs() as f64 * 3.0);
+        let (mut plain, mut cut, mut written) = (fast.clone(), fast.clone(), fast.clone());
+        let sounds: Vec<Vec<f32>> = (0..N).map(|_| (0..r.below(400)).map(|_| r.value(round % KINDS)).collect()).collect();
+        let mut looped: [Looped; N] = std::array::from_fn(|v| {
+            let (start, most) = (r.below(300), [4, 40, 400][r.below(3)]);
+            Looped { sound: &sounds[v], start, end: start + r.below(most) }
+        });
+        // Also places behind the loop and behind the end.
+        let first: [usize; N] = std::array::from_fn(|_| if r.below(3) == 0 { r.below(450) } else { 0 });
+        let mut ats = [first; 3];
+        for part in 0..3 {
+            for v in 0..N {
+                let (speed, time) = (r.unit().abs() as f64 * [1.0, 4.0, 250.0][r.below(3)], samples(r.unit()));
+                for resampler in [&mut fast, &mut plain, &mut cut, &mut written] {
+                    resampler.move_to(v, speed, time);
+                }
+            }
+            if part == 2 {
+                looped[0].end = 0;
+            }
+            let outputs = r.below(300);
+            let (mut a, mut b, mut c) = (vec![[0.0; N]; outputs], vec![[0.0; N]; outputs], vec![[0.0; N]; outputs]);
+            let straight: [Vec<f32>; N] = std::array::from_fn(|v| {
+                let sound = looped[v];
+                let mut at = ats[0][v].min(sound.sound.len());
+                let end = sound.end.min(sound.sound.len());
+                let next = |_| {
+                    at = if at == end && sound.start < end { sound.start } else { at };
+                    at += 1;
+                    let x = sound.sound.get(at - 1).copied();
+                    at = at.min(sound.sound.len());
+                    x.unwrap_or(0.0)
+                };
+                (0..fast.needs(v, outputs)).map(next).collect()
+            });
+            fast.process_loops(&looped, &mut ats[0], &mut a);
+            plain.process_loops_plain(&looped, &mut ats[1], &mut b);
+            assert_same("fast and plain", &a, &b);
+            let mut at = 0;
+            while at < outputs {
+                let end = outputs.min(at + r.below(50));
+                cut.process_loops(&looped, &mut ats[2], &mut c[at..end]);
+                at = end;
+            }
+            assert_same("whole and cut", &a, &c);
+            if outputs > 0 {
+                assert_eq!(ats[0], ats[1]);
+                assert_eq!(ats[0], ats[2]);
+            }
+            written.process(&straight.each_ref().map(|s| s.as_slice()), &mut c);
+            assert_same("looped and written out", &a, &c);
+        }
+    }
+}
+
+#[test]
+fn resampler_loops() {
+    loops::<1>();
+    loops::<2>();
+    loops::<4>();
+    loops::<8>();
+    loops::<16>();
+}
+
+#[test]
+fn resampler() {
+    resample::<1>();
+    resample::<2>();
+    resample::<4>();
+    resample::<8>();
+    resample::<16>();
+}
+
+/// For the two heads: a new one, and settings for one voice from three numbers from -1 to 1, a gain and a time.
+macro_rules! around {
+    ($test:ident, $all:ident, $new:expr, |$head:ident, $voice:ident, $way:ident, $gain:ident, $time:ident| $set:expr) => {
+        fn $all<const N: usize>()
+        where
+            Voices: Width<N>,
+        {
+            for round in 0..160 {
+                let kind = round % KINDS;
+                let mut r = Random(900 + round as u64);
+                let mut fast = $new(&mut r);
+                let new = fast.clone();
+                let (mut plain, mut cut) = (fast.clone(), fast.clone());
+                for part in 0..4 {
+                    if part == 3 {
+                        fast.reset();
+                        (plain, cut) = (new.clone(), new.clone());
+                    }
+                    for $voice in 0..N {
+                        let $way = [0; 3].map(|_| r.unit() as f64 * 1.1);
+                        let ($gain, $time) = (r.value(kind), samples(r.unit()));
+                        // After the reset a new one must do the same, so nothing may move from an old place.
+                        let $time = if part == 3 { 0 } else { $time };
+                        for $head in [&mut fast, &mut plain, &mut cut] {
+                            $set;
+                        }
+                    }
+                    let length = length(&mut r) / 2;
+                    let (voices, before): (Vec<[f32; N]>, Vec<[f32; 2]>) = (r.block(kind, length), r.block(kind, length));
+                    let mut a = before.clone();
+                    fast.add(&voices, &mut a);
+                    let mut b = before.clone();
+                    plain.add_plain(&voices, &mut b);
+                    assert_same("fast and plain", &a, &b);
+                    let (mut b, mut at) = (before, 0);
+                    while at < length {
+                        let end = length.min(at + r.below(150));
+                        cut.add(&voices[at..end], &mut b[at..end]);
+                        at = end;
+                    }
+                    assert_same("whole and cut", &a, &b);
+                }
+            }
+        }
+
+        #[test]
+        fn $test() {
+            $all::<1>();
+            $all::<2>();
+            $all::<4>();
+            $all::<8>();
+            $all::<16>();
+        }
+    };
+}
+around!(
+    head,
+    all_heads,
+    |r: &mut Random| Head::<N>::new([8000.0, 48000.0, 192000.0][r.below(3)], 0.05 + r.unit().abs() as f64 * 0.1),
+    |head, voice, way, gain, time| head.move_to(voice, way[0], gain, time)
+);
+around!(
+    ears,
+    all_ears,
+    |r: &mut Random| Ears::<N>::new([8000.0, 44100.0, 48000.0, 96000.0][r.below(4)], [Model::Ku100, Model::Kemar][r.below(2)]),
+    |ears, voice, way, gain, time| ears.move_to(voice, way, gain, time)
+);
+
+/// Two `Ears` in front of one bank of filters, fast and line by line, with slow moves too; and one `Ears` this way against its own `add`.
+fn crowd<const N: usize>()
+where
+    Voices: Width<N>,
+{
+    for round in 0..40 {
+        let mut r = Random(1300 + round as u64);
+        let (rate, model) = ([44100.0, 48000.0][r.below(2)], [Model::Ku100, Model::Kemar][r.below(2)]);
+        let mut ears = [(); 2].map(|()| Ears::<N>::new(rate, model));
+        let mut plain = ears.clone();
+        let (mut one, mut filters) = (ears[0].clone(), [(); 3].map(|()| EarFilters::new(rate, model)));
+        for _ in 0..4 {
+            for v in 0..N {
+                let (way, gain) = ([0; 3].map(|_| r.unit() as f64), r.unit());
+                let time = if r.below(4) == 0 { 0 } else { 1 + r.below(9000) as u32 };
+                for k in 0..2 {
+                    ears[k].move_to(v, way, gain, time);
+                    plain[k].move_to(v, way, gain, time);
+                }
+                one.move_to(v, way, gain, time);
+            }
+            let length = length(&mut r) / 2;
+            let voices: [Vec<[f32; N]>; 2] = [r.block(0, length), r.block(0, length)];
+            let mut buses = [vec![[0.0f32; 16]; length], vec![[0.0f32; 16]; length]];
+            let mut sums = [(); 4].map(|()| vec![[0.0f32; 2]; length]);
+            ears[0].add_to_buses(&voices[0], &mut buses[0]);
+            filters[0].add(&buses[0], &mut sums[0]);
+            one.add(&voices[0], &mut sums[1]);
+            assert_same("one bank and its own", &sums[0], &sums[1]);
+            ears[1].add_to_buses(&voices[1], &mut buses[0]);
+            plain[0].add_to_buses_plain(&voices[0], &mut buses[1]);
+            plain[1].add_to_buses_plain(&voices[1], &mut buses[1]);
+            assert_same("buses, fast and plain", &buses[0], &buses[1]);
+            filters[1].add(&buses[0], &mut sums[2]);
+            filters[2].add_plain(&buses[1], &mut sums[3]);
+            assert_same("filters, fast and plain", &sums[2], &sums[3]);
+        }
+    }
+}
+
+#[test]
+fn ears_share_filters() {
+    crowd::<1>();
+    crowd::<2>();
+    crowd::<4>();
+    crowd::<16>();
 }
 
 /// Every length once, so that no ending of a block is missed.

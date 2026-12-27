@@ -218,3 +218,26 @@ where
         (self.least, self.sum, self.r) = ([1.0; N], [0.0; N], [1.0; N]);
     }
 }
+
+impl<const N: usize> Limiter<N> {
+    /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another sound.
+    /// Its settings stay. No memory is asked for, so it may be called from the thread of the sound.
+    /// The sound of the voice that still waits to come out is dropped. If the voice was loud its output falls away at once, which is heard as a click: fade it out first.
+    /// The voice is then as one that has heard only silence since the limiter was made or reset. Its samples are those of a new limiter to within the
+    /// rounding of the running mean, whose blocks all voices share.
+    ///
+    /// With [`link`](Limiter::link) the gain belongs to all voices together and stays; only the waiting sound of the voice is dropped.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn reset_voice(&mut self, voice: usize) {
+        assert!(voice < N, "there is no such voice");
+        self.sound.iter_mut().for_each(|frame| frame[voice] = 0.0);
+        if !self.linked {
+            // With the needs and the last r of silence, no sample that comes from now on is turned down for what came before. The sums of r that are
+            // left belong only to samples that now are silent.
+            self.needs.iter_mut().for_each(|frame| frame[voice] = 1.0);
+            (self.least[voice], self.r[voice]) = (1.0, 1.0);
+        }
+    }
+}

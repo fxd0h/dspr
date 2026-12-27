@@ -3,7 +3,13 @@
 
 """Shows that the tests can fail: puts one fault at a time into a copy of the library and expects the named tests to fail.
 The sources are not changed; the copy lies in the target folder. Names of files after the
-command limit it to faults in these. A test that no fault makes fail is reported too."""
+command limit it to faults in these. A test that no fault makes fail is reported too.
+
+The work can be shared by several runs side by side. --part I/N does the I-th of N parts of the faults and
+--seen FILE writes down what it saw. --together FILE... reads these notes, and fails unless all parts are there,
+all faults were run and found, and every test was made to fail by one of them."""
+import argparse
+import json
 import os
 import pathlib
 import platform
@@ -60,11 +66,70 @@ FAULTS = [
     ("limiter.rs", "let y = y.pick_ge(ceiling, ceiling, y);", "", ["limiter"]),
     ("limiter.rs", "(least, sum) = (one, zero);", "least = one;", ["limiter", "limiter_holds_its_ceiling_and_leaves_quiet_sound_alone"]),
     ("limiter.rs", "load(&sound[next]).mul(gain)", "load(&sound[next]).mul(r)", ["limiter", "limiter_turns_down_before_the_peak"]),
+    ("resampler.rs", "while self.taken > self.piece.len()", "while self.taken > self.piece.len() + 1", ["resampler_loops"]),
+    ("resampler.rs", "let ahead = ((room + 1) << 32) - 1 - walk.place;", "let ahead = ((room + 2) << 32) - 1 - walk.place;", ["resampler"]),
+    ("resampler.rs", "walk.iter().all(|other| *other == walk[0])", "walk.iter().all(|other| other.speed == walk[0].speed)", ["resampler"]),
+    ("resampler.rs", "rows[if SAME { 0 } else { k }]", "rows[0]", ["resampler", "resampler_loops"]),
+    ("resampler.rs", "self.early.copy_within(length..length + taps, 0);", "self.early.copy_within(taps..2 * taps, 0);", ["resampler_loops"]),
+    ("resampler.rs", "1 => (self.speed, self.left) = (self.target, 0),", "1 => self.left = 0,", ["resampler", "resampler_loops"]),
+    ("resampler.rs", "self.place &= 0xFFFF_FFFF;", "self.place &= 0xFFFF_0000;", ["resampler", "resampler_moves_its_pitch_without_clicks"]),
+    ("resampler.rs", "half / made_for, beta", "half, beta", ["resampler_does_not_fold_high_tones_back"]),
+    ("resampler.rs", "between([d, c, b, a]", "between([d, b, c, a]", ["resampler", "resampler_loops"]),
+    ("kernel.rs", "(w / sum) as f32", "(w / sum.sqrt()) as f32", ["resampler_keeps_tones_and_adds_little"]),
+    ("kernel.rs", "bessel(beta * (1.0", "bessel(0.5 * beta * (1.0", ["resampler_is_close_to_its_kernel", "resampler_keeps_tones_and_adds_little"]),
+    ("math.rs", "(0..12).rev().fold(0.0, |sum, k| 1.0", "(0..5).rev().fold(0.0, |sum, k| 1.0", ["close_to_the_functions_of_the_system"]),
+    ("samples.rs", "if x.is_nan() { 0.0 }", "if x.is_nan() { 1.0 }", ["samples_come_back_as_they_were"]),
+    ("samples.rs", "const SCALE_24: f64 = 8_388_608.0;", "const SCALE_24: f64 = 8_388_607.0;", ["samples_come_back_as_they_were"]),
+    ("space.rs", "let most = 0.95 * sound;", "let most = 2.0 * sound;", ["distance_and_pitch_follow_their_formulas"]),
+    ("all_pass.rs", "from + 4 > self.length", "from > self.length", ["all_pass"]),
+    ("all_pass.rs", "frame[v] = fused(-self.gain[v], new, old);", "frame[v] = fused(-self.gain[v], frame[v], old);", ["all_pass", "all_pass_passes_all"]),
+    ("reverb.rs", "exp10(-3.0 * seconds / time)", "exp10(-2.7 * seconds / time)", ["reverb_lasts_as_long_as_it_should"]),
+    ("reverb.rs", "let (p, q) = (1.0 - r * turn, 1.0 - r);", "let (p, q) = (1.0 - r * turn * 0.7, 1.0 - r);", ["reverb_lasts_as_long_as_it_should"]),
+    ("reverb.rs", "for (apart, first) in [4, 2, 1]", "for (apart, first) in [4, 2]", ["reverb_is_dense_wide_and_level"]),
+    ("reverb.rs", "(s[k], s[k + apart]) = (s[k].add(s[k + apart]), s[k].sub(s[k + apart]));", "(s[k], s[k + apart]) = (s[k].add(s[k + apart]), s[k + apart].add(s[k]));", ["reverb_takes_any_settings"]),
+    ("reverb.rs", "values[k].store(&mut set.now[k][first..]);", "values[k].store(&mut set.now[k / 2][first..]);", ["reverb"]),
+    ("head.rs", "1.0 + angle - FRAC_PI_2", "1.0 - toward", ["head_is_the_ball_of_its_paper"]),
+    ("delay_line.rs", "self.at - self.keep..self.at, 0", "self.at - self.keep + 1..self.at, 0", ["head", "ears"]),
+    ("delay_line.rs", "let keep = reach + STEP;", "let keep = reach;", ["head", "ears"]),
+    ("delay_line.rs", "let mut skip = (u64::from(done) - step) as usize;", "let mut skip = 0;", ["head", "ears"]),
+    ("delay_line.rs", "pub const SLOW: f32 = 1.0 / 128.0;", "pub const SLOW: f32 = 1.0 / 16.0;", ["line_between_two_readings_is_close"]),
+    ("ramp.rs", "fused(done, self.step[k][voice], self.from[k][voice])", "self.from[k][voice]", ["head_moves_without_clicks", "ears_move_without_clicks"]),
+    ("reverb.rs", "end - from >= 4)", "end - from >= 1)", ["reverb"]),
+    ("reverb.rs", "starts[k][side] = (*at + from + done)", "starts[k][side] = (*at + done)", ["reverb"]),
+    ("ears.rs", "if (right >= 0.0) == (ear == 1)", "if ear == 1", ["ears_tell_the_directions_apart"]),
+    ("ears.rs", "let height = if sound { 90.0 - degrees(up / length) } else { 0.0 };", "let height = 0.0;", ["ears_tell_the_directions_apart"]),
+    ("ears.rs", "* narrow / stretch\n", "* narrow\n", ["ears_tell_the_directions_apart"]),
+    ("ears.rs", "self.past.copy_within(self.at - keep..self.at, 0);", "self.past.copy_within(self.at - keep + 1..self.at, 0);", ["ears", "ears_share_filters"]),
+    ("ears.rs", "later[k].fill(0.0);", "", ["ears"]),
+    ("ears.rs", "if back >= t && back - t < K {", "if back > t && back - t < K {", ["ears"]),
+    ("space.rs", "[right, cross(right, front), front]", "[right, up, front]", ["listener_who_turns_hears_the_sound_turn"]),
     ("lanes.rs", "const EXP_LAST: f32 = EXP_TERMS[5];", "const EXP_LAST: f32 = 0.0;", ["logarithm_and_power_are_close_and_the_same_in_both_forms"]),
     ("lanes.rs", "$dup_i(super::ROOT_HALF)", "$dup_i(0x3F80_0000)", ["logarithm_and_power_are_close_and_the_same_in_both_forms"]) if ARM else None,
     ("c_api.rs", "            _ => return core::ptr::null_mut(),\n        };", "            _ => Box::new(Of::<_, 1>($effect::<1>::new($($arg),*))),\n        };", ["wrong_calls_do_nothing"]),
     ("c_api.rs", "voice < N && self.0.take", "self.0.take", ["c_gives_the_bits_of_rust"]),
     ("effect.rs", "let mut part = [[0.0; N]; PART];", "let mut part = vec![[0.0; N]; PART];", ["processing_does_not_allocate"]),
+    ("biquad.rs", "self.past.iter_mut().for_each(|past| past[voice] = 0.0);", "self.past = [[0.0; N]; 4];", ["restart_biquad"]),
+    ("svf.rs", "self.set.finish_voice(voice);", "self.set.finish();", ["restart_svf"]),
+    ("one_pole.rs", "self.last[voice] = 0.0;", "self.last = [0.0; N];", ["restart_one_pole"]),
+    ("envelope.rs", "self.level[voice] = 0.0;", "", ["restart_envelope"]),
+    ("comb.rs", "self.rings[voice * self.length..][..self.length].fill(0.0);", "self.rings.fill(0.0);", ["restart_comb"]),
+    ("all_pass.rs", "self.rings[voice * self.length..][..self.length].fill(0.0);", "self.rings[voice..][..self.length].fill(0.0);", ["restart_all_pass"]),
+    ("delay.rs", "self.rings[voice * length..][..length].fill(0.0);", "self.rings[voice..][..length].fill(0.0);", ["restart_delay"]),
+    ("gain.rs", "self.set.finish_voice(voice);", "", ["restart_gain"]),
+    ("gain.rs", "self.set.finish_voice(voice); // every output of this voice", "self.set.finish();", ["restart_matrix"]),
+    ("compressor.rs", "self.level[voice] = 0.0;", "self.level = [0.0; N];", ["restart_compressor"]),
+    ("compressor.rs", "if !self.linked {", "if true {", ["restart_linked"]),
+    ("limiter.rs", "self.needs.iter_mut().for_each(|frame| frame[voice] = 1.0);", "", ["restart_limiter"]),
+    ("limiter.rs", "if !self.linked {", "if true {", ["restart_linked"]),
+    ("reverb.rs", ".step_by(wide).for_each", ".step_by(1).for_each", ["restart_reverb"]),
+    ("reverb.rs", "self.low.iter_mut().for_each(|low| low[voice] = 0.0);", "", ["restart_reverb"]),
+    ("resampler.rs", "self.past[voice * self.taps..][..self.taps].fill(0.0);", "", ["restart_resampler"]),
+    ("head.rs", "self.lines.clear_voice(voice);", "self.lines.clear();", ["restart_head"]),
+    ("ears.rs", "self.lines.clear_voice(voice);", "self.lines.clear();", ["restart_ears"]),
+    ("delay_line.rs", "self.rows[voice * self.length..][..self.length].fill(0.0);", "", ["restart_head", "restart_ears"]),
+    ("c_api.rs", "self.0.restart(voice);", "", ["c_makes_one_voice_new"]),
+    ("c_api.rs", "[space::Fall::Inverse, space::Fall::Linear,", "[space::Fall::Linear, space::Fall::Inverse,", ["c_converts_and_places_as_rust_does"]),
+    ("compressor.rs", 'assert!(voice < N, "there is no such voice");', "", ["restart_of_a_voice_that_is_not_there"]),
 ]
 # The module `block` and its tests exist on ARM64 only. A path from `..` on is a fault in the tests' own model.
 BLOCK_FAULTS = [
@@ -99,6 +164,27 @@ if ARM:
     FAULTS += [("block/" + file, old, new, expected) for file, old, new, expected in BLOCK_FAULTS]
 FAULTS = [fault for fault in FAULTS if fault]
 
+options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+options.add_argument("files", nargs="*", help="only the faults in these files of src")
+options.add_argument("--part", default="1/1", help="I/N: the I-th of N parts")
+options.add_argument("--seen", help="write what was run and seen to this file")
+options.add_argument("--together", nargs="+", metavar="FILE", help="judge the notes of all parts")
+options = options.parse_args()
+part, parts = (int(x) for x in options.part.split("/"))
+if not 1 <= part <= parts:
+    sys.exit(f"there is no part {options.part}")
+
+if options.together:
+    notes = [json.loads(pathlib.Path(name).read_text(encoding="utf-8")) for name in options.together]
+    wanted = list(range(1, notes[0]["of"] + 1))
+    if sorted(note["part"] for note in notes) != wanted or any(note["of"] != len(wanted) for note in notes):
+        sys.exit(f"parts {sorted(note['part'] for note in notes)} are here, wanted {wanted}")
+    run_count = sum(note["run"] for note in notes)
+    missed = sum(note["missed"] for note in notes)
+    never = sorted({test for note in notes for test in note["tests"]} - {test for note in notes for test in note["seen"]})
+    print(f"{run_count} of {len(FAULTS)} faults run, {missed} not seen; tests that no fault made fail: {', '.join(never) or 'none'}")
+    sys.exit(bool(missed or never or run_count != len(FAULTS)))
+
 
 def run():
     env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET / "faults" / "target"))
@@ -106,19 +192,19 @@ def run():
     text = r.stdout + r.stderr
     if "could not compile" in text or "test result" not in text:
         sys.exit("does not build:\n" + text[-3000:])
-    return dict(re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (ok|FAILED)", text, re.M))
+    return dict(re.findall(r"^test (?:\w+::)*(\w+)(?: - should panic)? \.\.\. (ok|FAILED)", text, re.M))
 
 
 # copyfile gives the copies a new date. With the old one cargo would keep the last fault of an earlier run in its build.
-for part in ("src", "tests", "examples", "benches", "docs"):
-    shutil.copytree(HERE / part, COPY / part, dirs_exist_ok=True, copy_function=shutil.copyfile)
+for folder in ("src", "tests", "examples", "benches", "docs"):
+    shutil.copytree(HERE / folder, COPY / folder, dirs_exist_ok=True, copy_function=shutil.copyfile)
 for name in ("Cargo.toml", "Cargo.lock", "README.md"):
     shutil.copyfile(HERE / name, COPY / name)
 clean = run()
 if set(clean.values()) != {"ok"}:
     sys.exit(f"a test fails without a fault: {clean}")
 seen, missed = set(), 0
-chosen = [fault for fault in FAULTS if not sys.argv[1:] or fault[0] in sys.argv[1:]]
+chosen = [fault for fault in FAULTS if not options.files or fault[0] in options.files][part - 1 :: parts]
 for file, old, new, expected in chosen:
     text = (HERE / "src" / file).read_text(encoding="utf-8")
     if old not in text:
@@ -132,6 +218,10 @@ for file, old, new, expected in chosen:
     missed += len(not_seen)
     seen |= failed
     print(f"{'NOT SEEN by ' + ', '.join(sorted(not_seen)) if not_seen else 'found'}: {file}: {old.strip()[:70]} ({len(failed)} tests failed)", flush=True)
-never = [] if sys.argv[1:] else sorted(set(clean) - seen)
-print(f"{len(chosen)} faults; tests that no fault made fail: {', '.join(never) or 'none'}")
+if options.seen:
+    note = {"part": part, "of": parts, "run": len(chosen), "missed": missed, "seen": sorted(seen), "tests": sorted(clean)}
+    pathlib.Path(options.seen).write_text(json.dumps(note), encoding="utf-8")
+# Only a run of all faults can say that no fault makes a test fail.
+never = [] if options.files or parts > 1 else sorted(set(clean) - seen)
+print(f"{len(chosen)} faults; tests that no fault made fail: {', '.join(never) or ('not judged here' if options.files or parts > 1 else 'none')}")
 sys.exit(bool(missed or never))

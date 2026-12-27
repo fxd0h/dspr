@@ -266,6 +266,23 @@ mod four {
             [F4(vzip1q_f32(ac0, bd0)), F4(vzip2q_f32(ac0, bd0)), F4(vzip1q_f32(ac1, bd1)), F4(vzip2q_f32(ac1, bd1))]
         }
     }
+
+    /// `(r[0] + r[1]) + (r[2] + r[3])` of each row r.
+    #[inline(always)]
+    pub fn sums([a, b, c, d]: [F4; 4]) -> F4 {
+        // SAFETY: works on registers.
+        unsafe { F4(vpaddq_f32(vpaddq_f32(a.0, b.0), vpaddq_f32(c.0, d.0))) }
+    }
+
+    /// The first and the second numbers of four pairs.
+    #[inline(always)]
+    pub fn unzip([a, b, c, d]: [F2; 4]) -> [F4; 2] {
+        // SAFETY: moves between registers.
+        unsafe {
+            let (ab, cd) = (vcombine_f32(a.0, b.0), vcombine_f32(c.0, d.0));
+            [F4(vuzp1q_f32(ab, cd)), F4(vuzp2q_f32(ab, cd))]
+        }
+    }
 }
 
 #[cfg(not(target_arch = "aarch64"))]
@@ -278,9 +295,22 @@ mod four {
     pub fn transpose(m: [F4; 4]) -> [F4; 4] {
         core::array::from_fn(|i| core::array::from_fn(|j| m[j][i]))
     }
+
+    /// `(r[0] + r[1]) + (r[2] + r[3])` of each row r.
+    #[inline(always)]
+    pub fn sums(rows: [F4; 4]) -> F4 {
+        let [a, b, c, d] = transpose(rows);
+        core::array::from_fn(|k| (a[k] + b[k]) + (c[k] + d[k]))
+    }
+
+    /// The first and the second numbers of four pairs.
+    #[inline(always)]
+    pub fn unzip(pairs: [F2; 4]) -> [F4; 2] {
+        core::array::from_fn(|i| core::array::from_fn(|j| pairs[j][i]))
+    }
 }
 
-pub use four::{transpose, F2, F4};
+pub use four::{sums, transpose, unzip, F2, F4};
 
 /// Carries the numbers of voices that work at once: `Voices: Width<N>` holds for N = 1, 2, 4, 8 and 16.
 pub struct Voices;
