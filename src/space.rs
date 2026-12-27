@@ -121,3 +121,22 @@ pub fn seen_from(listener: [f64; 3], right: [f64; 3], source: [f64; 3]) -> Seen 
     // No direction, no side.
     Seen { distance, side: if side.is_nan() { 0.0 } else { limited(side, -1.0, 1.0) } }
 }
+
+/// The direction of a sound as a listener sees it: how far to the right, up and to the front, in the unit of the places. For [`Ears`](crate::Ears).
+///
+/// `front` points where the listener looks and `up` out of the top of the head; they turn with the head. They may have any length but 0, and `up` need not
+/// stand at a right angle to `front`: only the part that does counts. Right is where the right hand is in a world whose axes x, y and z go to the right, to the front and up; in one
+/// where z goes to the front and y up, turn the sign of the first number.
+pub fn direction(listener: [f64; 3], front: [f64; 3], up: [f64; 3], source: [f64; 3]) -> [f64; 3] {
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let way = less(source, listener);
+    let right = cross(front, up);
+    [right, cross(right, front), front].map(|axis| {
+        let part = dot(way, axis) / dot(axis, axis).sqrt();
+        if part.is_finite() {
+            part
+        } else {
+            0.0
+        }
+    })
+}

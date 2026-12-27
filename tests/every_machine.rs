@@ -129,6 +129,17 @@ fn the_bits_are_the_written_ones() {
     head.clone().add(&sound(), &mut ears[0]);
     head.add_plain(&sound(), &mut ears[1]);
     assert_eq!(ears[0], ears[1]);
+    let mut around = Vec::new();
+    for (rate, model) in [(48000.0, Model::Ku100), (44100.0, Model::Kemar)] {
+        let mut ears = Ears::<4>::new(rate, model);
+        ears.move_to(1, [-1.0, 0.5, -0.2], 0.7, 5000);
+        ears.move_to(2, [0.3, -9.0, 0.2], 0.2, 20000);
+        let mut sums = [vec![[0.25f32; 2]; 20000], vec![[0.25f32; 2]; 20000]];
+        ears.clone().add(&sound(), &mut sums[0]);
+        ears.add_plain(&sound(), &mut sums[1]);
+        assert_eq!(sums[0], sums[1]);
+        around.extend(sums[0].iter().flatten());
+    }
     let mut settings = Vec::new();
     for n in 0..500 {
         let x = n as f64 / 250.0 - 1.0;
@@ -158,6 +169,7 @@ fn the_bits_are_the_written_ones() {
         ("reverb", both(reverb)),
         ("resampler", hash(played)),
         ("head", hash(ears[0].iter().flatten().copied())),
+        ("ears", hash(around)),
         // Both halves of each f64.
         ("space", hash(settings.iter().flat_map(|x| [f32::from_bits(x.to_bits() as u32), f32::from_bits((x.to_bits() >> 32) as u32)]))),
     ];
@@ -179,6 +191,7 @@ fn the_bits_are_the_written_ones() {
         ("reverb", 0x85306be24905c088),
         ("resampler", 0x0ba72acc18cdbf06),
         ("head", 0xa54856f0d80c7c0f),
+        ("ears", 1),
         ("space", 0x958cd5eb4df3613c),
     ];
     for (f, w) in found.iter().zip(written) {

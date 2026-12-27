@@ -159,6 +159,14 @@ where
             head.add(black_box(&input), black_box(&mut sum));
         });
     }
+    for moving in [false, true] {
+        let (mut ears, input, mut sum) = (Ears::<N>::new(RATE, Model::Ku100), noise::<N>(1), vec![[0.0f32; 2]; FRAMES]);
+        (0..N).for_each(|v| ears.move_to(v, [1.0, 0.0, 0.0], 1.0, if moving { u32::MAX } else { 0 }));
+        cases.add(if moving { "Ears, moving" } else { "Ears" }, N, move || {
+            sum.fill([0.0; 2]);
+            ears.add(black_box(&input), black_box(&mut sum));
+        });
+    }
     let (mut matrix, input, mut sum) = (Matrix::<N, 1>::new([0.5]), noise::<N>(1), vec![[0.0f32; 1]; FRAMES]);
     cases.add("Matrix, to 1", N, move || {
         sum.fill([0.0]);
@@ -373,7 +381,7 @@ fn main() {
         effects::<4>(&mut cases);
         effects::<8>(&mut cases);
         effects::<16>(&mut cases);
-        cases.0.retain(|case| ["samples", "Resampler", "AllPass", "Reverb", "Head", "Matrix", "Mixer"].iter().any(|name| case.name.starts_with(name)));
+        cases.0.retain(|case| ["samples", "Resampler", "AllPass", "Reverb", "Head", "Ears", "Matrix", "Mixer"].iter().any(|name| case.name.starts_with(name)));
         return cases.run();
     }
     #[cfg(all(feature = "block", target_arch = "aarch64"))]

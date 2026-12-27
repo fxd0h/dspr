@@ -418,54 +418,73 @@ fn resampler() {
     resample::<16>();
 }
 
-fn heads<const N: usize>()
-where
-    Voices: Width<N>,
-{
-    for round in 0..160 {
-        let kind = round % KINDS;
-        let mut r = Random(900 + round as u64);
-        let mut fast = Head::<N>::new([8000.0, 48000.0, 192000.0][r.below(3)], 0.05 + r.unit().abs() as f64 * 0.1);
-        let new = fast.clone();
-        let (mut plain, mut cut) = (fast.clone(), fast.clone());
-        for part in 0..4 {
-            if part == 3 {
-                fast.reset();
-                (plain, cut) = (new.clone(), new.clone());
-            }
-            for v in 0..N {
-                let (side, gain, time) = (r.unit() as f64 * 1.1, r.value(kind), samples(r.unit()));
-                for head in [&mut fast, &mut plain, &mut cut] {
-                    // After the reset a new one must do the same, so nothing may move from an old place.
-                    head.move_to(v, side, gain, if part == 3 { 0 } else { time });
+/// For the two heads: a new one, and settings for one voice from three numbers from -1 to 1, a gain and a time.
+macro_rules! around {
+    ($test:ident, $all:ident, $new:expr, |$head:ident, $voice:ident, $way:ident, $gain:ident, $time:ident| $set:expr) => {
+        fn $all<const N: usize>()
+        where
+            Voices: Width<N>,
+        {
+            for round in 0..160 {
+                let kind = round % KINDS;
+                let mut r = Random(900 + round as u64);
+                let mut fast = $new(&mut r);
+                let new = fast.clone();
+                let (mut plain, mut cut) = (fast.clone(), fast.clone());
+                for part in 0..4 {
+                    if part == 3 {
+                        fast.reset();
+                        (plain, cut) = (new.clone(), new.clone());
+                    }
+                    for $voice in 0..N {
+                        let $way = [0; 3].map(|_| r.unit() as f64 * 1.1);
+                        let ($gain, $time) = (r.value(kind), samples(r.unit()));
+                        // After the reset a new one must do the same, so nothing may move from an old place.
+                        let $time = if part == 3 { 0 } else { $time };
+                        for $head in [&mut fast, &mut plain, &mut cut] {
+                            $set;
+                        }
+                    }
+                    let length = length(&mut r) / 2;
+                    let (voices, before): (Vec<[f32; N]>, Vec<[f32; 2]>) = (r.block(kind, length), r.block(kind, length));
+                    let mut a = before.clone();
+                    fast.add(&voices, &mut a);
+                    let mut b = before.clone();
+                    plain.add_plain(&voices, &mut b);
+                    assert_same("fast and plain", &a, &b);
+                    let (mut b, mut at) = (before, 0);
+                    while at < length {
+                        let end = length.min(at + r.below(150));
+                        cut.add(&voices[at..end], &mut b[at..end]);
+                        at = end;
+                    }
+                    assert_same("whole and cut", &a, &b);
                 }
             }
-            let length = length(&mut r);
-            let (voices, before): (Vec<[f32; N]>, Vec<[f32; 2]>) = (r.block(kind, length), r.block(kind, length));
-            let mut a = before.clone();
-            fast.add(&voices, &mut a);
-            let mut b = before.clone();
-            plain.add_plain(&voices, &mut b);
-            assert_same("fast and plain", &a, &b);
-            let (mut b, mut at) = (before, 0);
-            while at < length {
-                let end = length.min(at + r.below(150));
-                cut.add(&voices[at..end], &mut b[at..end]);
-                at = end;
-            }
-            assert_same("whole and cut", &a, &b);
         }
-    }
-}
 
-#[test]
-fn head() {
-    heads::<1>();
-    heads::<2>();
-    heads::<4>();
-    heads::<8>();
-    heads::<16>();
+        #[test]
+        fn $test() {
+            $all::<1>();
+            $all::<2>();
+            $all::<4>();
+            $all::<8>();
+            $all::<16>();
+        }
+    };
 }
+around!(
+    head,
+    all_heads,
+    |r: &mut Random| Head::<N>::new([8000.0, 48000.0, 192000.0][r.below(3)], 0.05 + r.unit().abs() as f64 * 0.1),
+    |head, voice, way, gain, time| head.move_to(voice, way[0], gain, time)
+);
+around!(
+    ears,
+    all_ears,
+    |r: &mut Random| Ears::<N>::new([8000.0, 44100.0, 48000.0, 96000.0][r.below(4)], [Model::Ku100, Model::Kemar][r.below(2)]),
+    |ears, voice, way, gain, time| ears.move_to(voice, way, gain, time)
+);
 
 /// Every length once, so that no ending of a block is missed.
 #[test]

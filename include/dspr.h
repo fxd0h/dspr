@@ -163,6 +163,17 @@ void dspr_head_add(dspr_head* head, const float* frames, float* stereo, size_t c
 void dspr_head_reset(dspr_head* head);
 void dspr_head_free(dspr_head* head);
 
+/* The same with height, front and back, from a measured head. "toward" says how far to the right, up and to the front the sound is; dspr_direction works it
+   out from the listener's place, where the head looks, and the top of the head, in a world with x to the right, y to the front and z up. */
+enum { DSPR_KU100, DSPR_KEMAR };
+typedef struct dspr_ears dspr_ears;
+void dspr_direction(const double (*listener)[3], const double (*front)[3], const double (*up)[3], const double (*source)[3], double (*toward)[3]);
+dspr_ears* dspr_ears_new(size_t voices, double rate, uint32_t model);
+bool dspr_ears_move_to(dspr_ears* ears, size_t voice, const double (*toward)[3], float gain, uint32_t samples);
+void dspr_ears_add(dspr_ears* ears, const float* frames, float* stereo, size_t count);
+void dspr_ears_reset(dspr_ears* ears);
+void dspr_ears_free(dspr_ears* ears);
+
 #ifdef __cplusplus
 }
 #endif

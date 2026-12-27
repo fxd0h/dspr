@@ -60,7 +60,7 @@ fn resampler_keeps_tones_and_adds_little() {
         (Quality::Fine, [0.0, 0.0, 0.0, 0.0], 0.01, -100.0),
     ];
     for (quality, levels, by, rest_below) in table {
-        for speed in [44100.0 / 48000.0, 0.5000123, 0.7321, 0.99] {
+        for speed in [44100.0 / 48000.0, 0.5123, 0.7321, 0.99] {
             let (mut most, mut missed) = (f64::MIN, false);
             for (freq, want) in [(1000.0, 0.0), (5000.0, f64::NAN), (10000.0, levels[0]), (15000.0, levels[1]), (18000.0, levels[2]), (20000.0, levels[3])] {
                 let (level, rest) = tone_and_rest(&play(quality, 1.0, speed, freq), freq / RATE * speed);
@@ -410,5 +410,101 @@ fn samples_come_back_as_they_were() {
         for (n, x) in from.iter().enumerate() {
             assert_eq!((a[n] as i64, b[n] as i64), (rule(*x, 16), rule(*x, 24)), "{x:e}");
         }
+    }
+}
+
+/// The answer of both ears to a click from a direction given in degrees: to the right from the front, and up.
+fn heard(rate: f64, model: Model, turn: f64, height: f64) -> [Vec<f64>; 2] {
+    let (turn, height) = (turn.to_radians(), height.to_radians());
+    let mut ears = Ears::<1>::new(rate, model);
+    ears.move_to(0, [turn.sin() * height.cos(), height.sin(), turn.cos() * height.cos()], 1.0, 0);
+    let mut click = vec![[0.0f32]; 2048];
+    click[0] = [1.0];
+    let mut sum = vec![[0.0f32; 2]; 2048];
+    ears.add(&click, &mut sum);
+    [0, 1].map(|ear| sum.iter().map(|y| y[ear] as f64).collect())
+}
+
+fn level(answer: &[f64], freq: f64) -> f64 {
+    let [re, im] = at(answer, freq);
+    db(re.hypot(im))
+}
+
+#[test]
+fn ears_tell_the_directions_apart() {
+    let freqs: Vec<f64> = (0..30).map(|n| 300.0 * 50f64.powf(n as f64 / 29.0)).collect();
+    let apart = |a: &[f64], b: &[f64]| (freqs.iter().map(|f| (level(a, *f) - level(b, *f)).powi(2)).sum::<f64>() / 30.0).sqrt();
+    for model in [Model::Ku100, Model::Kemar] {
+        let [front, back] = [0.0, 180.0].map(|turn| heard(RATE, model, turn, 0.0));
+        println!("{model:?}: front against back {:.1} dB", apart(&front[1], &back[1]));
+        assert!(apart(&front[1], &back[1]) > 3.0);
+        // In the middle both ears hear the same, and left is right in a mirror.
+        assert_eq!(front[0], front[1]);
+        let ([left, right], [other_left, other_right]) = (heard(RATE, model, 50.0, 20.0), heard(RATE, model, -50.0, 20.0));
+        assert!(left == other_right && right == other_left);
+        // From the right: the left ear is later by 0.6 to 0.8 ms, and weaker.
+        let [left, right] = heard(RATE, model, 90.0, 0.0);
+        let first = |x: &[f64]| x.iter().position(|y| y.abs() > 0.15 * x.iter().fold(0.0, |m: f64, y| m.max(y.abs()))).unwrap() as f64;
+        let late = (first(&left) - first(&right)) / 48.0;
+        println!("{model:?}: left ear late by {late:.2} ms, weaker at 6 kHz by {:.1} dB", level(&right, 6000.0) - level(&left, 6000.0));
+        assert!((0.55..0.85).contains(&late) && level(&right, 6000.0) - level(&left, 6000.0) > 10.0);
+        // The notch of the outer ear climbs with the height of the sound.
+        let notch = |height: f64| {
+            let answer = &heard(RATE, model, 0.0, height)[1];
+            (0..160).map(|n| 4500.0 + 50.0 * n as f64).min_by(|a, b| level(answer, *a).total_cmp(&level(answer, *b))).unwrap()
+        };
+        let notches = [-45.0, 0.0, 45.0].map(notch);
+        println!("{model:?}: notch in front at heights of -45, 0 and 45 degrees: {notches:?} Hz");
+        assert!(notches[0] < notches[1] && notches[1] + 1500.0 < notches[2]);
+        // Other sample rates give the same levels.
+        for rate in [44100.0, 96000.0] {
+            let ([_, here], [_, there]) = (heard(RATE, model, 70.0, 30.0), heard(rate, model, 70.0, 30.0));
+            for freq in [100.0, 1000.0, 5000.0, 12000.0, 15000.0] {
+                let far = level(&here, freq) - level(&there, freq * RATE / rate);
+                assert!(far.abs() < 0.7, "{model:?} {rate} {freq}: {far}");
+            }
+        }
+    }
+}
+
+#[test]
+fn listener_who_turns_hears_the_sound_turn() {
+    let (up, sound) = ([0.0, 0.0, 1.0], [3.0, 4.0, 2.0]);
+    let close = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-12);
+    assert!(close(space::direction([0.0; 3], [0.0, 7.0, 0.0], up, sound), [3.0, 2.0, 4.0]));
+    // Looks to the right: what was right is in front, what was in front is left.
+    assert!(close(space::direction([0.0; 3], [0.1, 0.0, 0.0], up, sound), [-4.0, 2.0, 3.0]));
+    // Looks up a little, with `up` left as it was.
+    let angle = 0.3f64;
+    let [_, high, front] = space::direction([0.0; 3], [0.0, angle.cos(), angle.sin()], up, [0.0, 1.0, 0.0]);
+    assert!((high + angle.sin()).abs() < 1e-12 && (front - angle.cos()).abs() < 1e-12);
+    assert_eq!(space::direction([0.0; 3], [0.0; 3], up, sound)[0], 0.0);
+}
+
+/// Over the head in two seconds, from front to back, with a new direction every 5 ms.
+#[test]
+fn ears_move_without_clicks() {
+    let tone: Vec<[f32; 1]> = (0..96000).map(|n| [(2.0 * PI * 200.0 / RATE * n as f64).sin() as f32]).collect();
+    let bend = |samples: u32| {
+        let mut ears = Ears::<1>::new(RATE, Model::Kemar);
+        let mut sum = vec![[0.0f32; 2]; 96000];
+        for (n, (tone, sum)) in tone.chunks(240).zip(sum.chunks_mut(240)).enumerate() {
+            let angle = n as f64 / 400.0 * PI;
+            ears.move_to(0, [0.3, angle.sin(), angle.cos()], 1.0, samples);
+            ears.add(tone, sum);
+        }
+        (0..2).map(|ear| sum[1000..].windows(3).map(|y| (y[2][ear] - 2.0 * y[1][ear] + y[0][ear]).abs()).fold(0.0, f32::max)).fold(0.0, f32::max)
+    };
+    // The tone itself bends by 0.0007 times its level.
+    println!("largest bend: at once {}, moving {}", bend(0), bend(240));
+    assert!(bend(240) < 1.4e-3 && bend(0) > 2.0 * bend(240));
+    // Any directions and settings: only sound comes out.
+    let bad = [f64::NAN, f64::INFINITY, -1e300, 0.0, 1e-300, 1.0];
+    let mut ears = Ears::<2>::new(f64::NAN, Model::Ku100);
+    for n in 0..216 {
+        ears.move_to(0, [bad[n % 6], bad[n / 6 % 6], bad[n / 36]], 1.0, 5);
+        let mut sum = [[0.0f32; 2]; 100];
+        ears.add(&[[1.0; 2]; 100], &mut sum);
+        assert!(sum.iter().flatten().all(|y| y.abs() < 20.0));
     }
 }

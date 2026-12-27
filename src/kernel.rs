@@ -42,6 +42,16 @@ impl Kernel {
     }
 }
 
+/// The kernel for one place, not as a table: `reach` samples to each side, and `half` as in [`Kernel::new`].
+pub fn windowed(x: f64, reach: f64, half: f64) -> f64 {
+    let edge = x / reach;
+    if edge * edge < 1.0 {
+        cardinal(half * x) * bessel(4.0 * (1.0 - edge * edge).sqrt()) / bessel(4.0)
+    } else {
+        0.0
+    }
+}
+
 /// sin(pi x) / (pi x).
 fn cardinal(x: f64) -> f64 {
     let x = x.abs();

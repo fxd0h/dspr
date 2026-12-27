@@ -51,6 +51,7 @@ where
     let mut reverb = Reverb::<N>::new(48000.0, 1.0, 0.01, ReverbSettings::default());
     let mut resampler = Resampler::<N>::new(Quality::Good, 1.0);
     let mut head = Head::<N>::new(48000.0, 0.0875);
+    let mut ears = Ears::<N>::new(48000.0, Model::Kemar);
     let input = vec![0.5f32; 3000];
     let mut sum = vec![[0.0f32; 2]; 1000];
     let curve = Curve::lines(&[[0.0, 0.0], [1.0, 1.0]]).unwrap();
@@ -78,6 +79,10 @@ where
         head.add(block, &mut sum);
         head.add_plain(block, &mut sum);
         head.reset();
+        ears.move_to(0, space::direction([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0; 3]), 0.5, 300);
+        ears.add(block, &mut sum);
+        ears.add_plain(block, &mut sum);
+        ears.reset();
         mixer.add(block, &mut sum);
         mixer.add_plain(block, &mut sum);
         let effects: [&mut dyn Effect<N>; 11] =

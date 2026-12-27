@@ -537,13 +537,13 @@ pub unsafe extern "C" fn dspr_matrix_free(matrix: *mut dspr_matrix) {
     }
 }
 
-trait Ears {
+trait Ball {
     fn move_to(&mut self, voice: usize, side: f64, gain: f32, samples: u32) -> bool;
     unsafe fn add(&mut self, frames: *const f32, stereo: *mut f32, count: usize);
     fn reset(&mut self);
 }
 
-impl<const N: usize> Ears for Head<N>
+impl<const N: usize> Ball for Head<N>
 where
     Voices: Width<N>,
 {
@@ -563,12 +563,12 @@ where
 }
 
 /// A head with any number of voices around it.
-pub struct dspr_head(Box<dyn Ears>);
+pub struct dspr_head(Box<dyn Ball>);
 
 /// See [`Head::new`].
 #[no_mangle]
 pub extern "C" fn dspr_head_new(voices: usize, rate: f64, radius: f64) -> *mut dspr_head {
-    boxed!(voices, dyn Ears, dspr_head, |N| Head::<N>::new(rate, radius))
+    boxed!(voices, dyn Ball, dspr_head, |N| Head::<N>::new(rate, radius))
 }
 /// See [`Head::move_to`].
 #[no_mangle]
@@ -741,5 +741,83 @@ pub unsafe extern "C" fn dspr_doppler(
     match unsafe { (listener.as_ref(), its_velocity.as_ref(), source.as_ref(), velocity.as_ref()) } {
         (Some(listener), Some(its_velocity), Some(source), Some(velocity)) => space::doppler(sound, *listener, *its_velocity, *source, *velocity),
         _ => 1.0,
+    }
+}
+
+trait Hears {
+    fn move_to(&mut self, voice: usize, toward: [f64; 3], gain: f32, samples: u32) -> bool;
+    unsafe fn add(&mut self, frames: *const f32, stereo: *mut f32, count: usize);
+    fn reset(&mut self);
+}
+
+impl<const N: usize> Hears for Ears<N>
+where
+    Voices: Width<N>,
+{
+    fn move_to(&mut self, voice: usize, toward: [f64; 3], gain: f32, samples: u32) -> bool {
+        if voice < N {
+            Ears::move_to(self, voice, toward, gain, samples);
+        }
+        voice < N
+    }
+    unsafe fn add(&mut self, frames: *const f32, stereo: *mut f32, count: usize) {
+        // SAFETY: the caller promises `count` frames at both places.
+        unsafe { Ears::add(self, from_raw_parts(frames.cast(), count), from_raw_parts_mut(stereo.cast(), count)) }
+    }
+    fn reset(&mut self) {
+        Ears::reset(self);
+    }
+}
+
+/// A measured head with any number of voices around it.
+pub struct dspr_ears(Box<dyn Hears>);
+
+/// See [`Ears::new`]. `model`: 0 `Ku100`, 1 `Kemar`; null for any other number.
+#[no_mangle]
+pub extern "C" fn dspr_ears_new(voices: usize, rate: f64, model: u32) -> *mut dspr_ears {
+    let Some(model) = [Model::Ku100, Model::Kemar].get(model as usize).copied() else { return core::ptr::null_mut() };
+    boxed!(voices, dyn Hears, dspr_ears, |N| Ears::<N>::new(rate, model))
+}
+/// See [`Ears::move_to`].
+#[no_mangle]
+pub unsafe extern "C" fn dspr_ears_move_to(ears: *mut dspr_ears, voice: usize, toward: *const [f64; 3], gain: f32, samples: u32) -> bool {
+    match unsafe { (ears.as_mut(), toward.as_ref()) } {
+        (Some(ears), Some(toward)) => ears.0.move_to(voice, *toward, gain, samples),
+        _ => false,
+    }
+}
+/// See [`Ears::add`]. `frames` and `stereo` must not have a common part.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_ears_add(ears: *mut dspr_ears, frames: *const f32, stereo: *mut f32, count: usize) {
+    if let (Some(ears), false, false) = (unsafe { ears.as_mut() }, frames.is_null(), stereo.is_null()) {
+        unsafe { ears.0.add(frames, stereo, count) }
+    }
+}
+/// See [`Ears::reset`].
+#[no_mangle]
+pub unsafe extern "C" fn dspr_ears_reset(ears: *mut dspr_ears) {
+    if let Some(ears) = unsafe { ears.as_mut() } {
+        ears.0.reset();
+    }
+}
+/// Ends it. Null is allowed.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_ears_free(ears: *mut dspr_ears) {
+    if !ears.is_null() {
+        drop(unsafe { Box::from_raw(ears) });
+    }
+}
+
+/// See [`space::direction`]; writes to `toward`. Does nothing if one of the pointers is null.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_direction(
+    listener: *const [f64; 3],
+    front: *const [f64; 3],
+    up: *const [f64; 3],
+    source: *const [f64; 3],
+    toward: *mut [f64; 3],
+) {
+    if let (Some(a), Some(b), Some(c), Some(d), Some(to)) = unsafe { (listener.as_ref(), front.as_ref(), up.as_ref(), source.as_ref(), toward.as_mut()) } {
+        *to = space::direction(*a, *b, *c, *d);
     }
 }

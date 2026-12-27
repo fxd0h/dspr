@@ -147,6 +147,22 @@ where
         }
         dspr_head_free(head);
 
+        let ears = dspr_ears_new(N, 48000.0, 1);
+        let mut rust = Ears::<N>::new(48000.0, Model::Kemar);
+        let (mut toward, x, y, z) = ([0.0; 3], [1.0, 0.0, 0.2], [0.0, 1.0, 0.0], [2.0, 3.0, 4.0]);
+        dspr_direction(&x, &y, &x, &z, &mut toward);
+        assert_eq!(toward, space::direction(x, y, x, z));
+        for _ in 0..2 {
+            assert!(dspr_ears_move_to(ears, last, &toward, 0.5, 100) && !dspr_ears_move_to(ears, N, &toward, 1.0, 0));
+            dspr_ears_add(ears, voices.as_ptr().cast(), sums[0].as_mut_ptr().cast(), 300);
+            rust.move_to(last, toward, 0.5, 100);
+            rust.add(&voices, &mut sums[1]);
+            assert_same("ears", &sums[0], &sums[1]);
+            dspr_ears_reset(ears);
+            rust.reset();
+        }
+        dspr_ears_free(ears);
+
         let sound: Vec<f32> = Random(5).block::<1>(0, 200).into_iter().flatten().collect();
         for (number, quality) in [Quality::Linear, Quality::Cubic, Quality::Quick, Quality::Good, Quality::Fine].into_iter().enumerate() {
             let c = dspr_resampler_new(N, number as u32, 0.9);
@@ -255,6 +271,12 @@ fn wrong_calls_do_nothing() {
         dspr_head_add(null_mut(), gains.as_ptr(), frames.as_mut_ptr(), 1);
         dspr_head_reset(null_mut());
         dspr_head_free(null_mut());
+        assert!(dspr_ears_new(3, 48000.0, 0).is_null() && dspr_ears_new(1, 48000.0, 2).is_null());
+        assert!(!dspr_ears_move_to(null_mut(), 0, &[0.0; 3], 0.0, 0));
+        dspr_ears_add(null_mut(), gains.as_ptr(), frames.as_mut_ptr(), 1);
+        dspr_ears_reset(null_mut());
+        dspr_ears_free(null_mut());
+        dspr_direction(null(), &[0.0; 3], &[0.0; 3], &[0.0; 3], null_mut());
         assert!(!dspr_resampler_move_to(null_mut(), 0, 1.0, 0));
         assert_eq!((dspr_resampler_needs(null(), 0, 9), dspr_resampler_ahead(null())), (0, 0));
         dspr_resampler_process(null_mut(), null(), at.as_mut_ptr(), frames.as_mut_ptr(), 4);
