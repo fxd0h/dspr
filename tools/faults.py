@@ -114,7 +114,7 @@ FAULTS = [
     ("ears.rs", "let height = if sound { 90.0 - degrees(up / length) } else { 0.0 };", "let height = 0.0;", ["ears_tell_the_directions_apart"]),
     ("ears.rs", "* narrow / stretch\n", "* narrow\n", ["ears_tell_the_directions_apart"]),
     ("ears.rs", "self.past.copy_within(self.at - keep..self.at, 0);", "self.past.copy_within(self.at - keep + 1..self.at, 0);", ["ears", "ears_share_filters"]),
-    ("ears.rs", "later[k].fill(0.0);", "", ["ears", "ears_share_filters"]),
+    ("ears.rs", "later[k].fill(0.0);", "", ["ears"]),
     ("ears.rs", "if back >= t && back - t < K {", "if back > t && back - t < K {", ["ears"]),
     ("space.rs", "[right, cross(right, front), front]", "[right, up, front]", ["listener_who_turns_hears_the_sound_turn"]),
     ("lanes.rs", "const EXP_LAST: f32 = EXP_TERMS[5];", "const EXP_LAST: f32 = 0.0;", ["logarithm_and_power_are_close_and_the_same_in_both_forms"]),

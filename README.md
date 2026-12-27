@@ -268,28 +268,32 @@ Nanoseconds for one sample of one voice: the median of 31 rounds, on one core of
 | Comb, 2.5 samples | 1.41 | 0.83 | 0.74 | 0.69 | 0.93 |
 <!-- end of times -->
 
-What came with 0.4 was measured on another machine: one core of an Apple M5 Pro (Rust 1.98) at 4.0 to 4.3 GHz, while other programs used about 7 of its cores, median of 31 rounds.
+What came with 0.4 was measured later, on another machine: one core of an Apple M5 Pro at 4.3 GHz, high power mode, Rust 1.99, with no other job
+running. Each number is the median of five runs, each the median of 31 rounds; most runs lay within 1 % of each other, the widest within 11 %.
 The same unit; do not compare these numbers closely with those above.
 
 | 0.4 | 1 voice | 2 | 4 | 8 | 16 |
 |---|---|---|---|---|---|
-| Resampler, Linear | 1.53 | 1.53 | 1.52 | 1.54 | 1.55 |
-| Resampler, Cubic | 2.08 | 2.35 | 2.36 | 2.38 | 2.39 |
-| Resampler, Quick | 2.58 | 2.71 | 2.71 | 2.68 | 2.69 |
-| Resampler, Good | 3.43 | 3.54 | 3.47 | 3.48 | 3.55 |
-| Resampler, Fine | 8.19 | 8.41 | 8.37 | 8.30 | 8.37 |
-| Resampler, Good, twice as fast | 4.81 | 4.96 | 4.83 | 4.94 | 4.97 |
-| Matrix, to 1 | 0.56 | 0.32 | 0.18 | 0.09 | 0.06 |
-| Matrix, to 6 | 0.91 | 0.84 | 0.60 | 0.45 | 0.35 |
-| AllPass, 1000 samples | 0.28 | 0.33 | 0.33 | 0.39 | 0.38 |
-| Reverb | 14.40 | 6.90 | 3.81 | 3.70 | 3.90 |
-| Head | 2.08 | 1.61 | 1.46 | 1.33 | 1.22 |
-| Head, moving | 8.45 | 8.05 | 7.77 | 7.75 | 7.71 |
-| Ears | 23.14 | 12.23 | 6.99 | 4.46 | 3.10 |
-| Ears, moving | 27.43 | 16.77 | 11.39 | 8.79 | 7.41 |
+| Resampler, Linear | 0.66 | 0.64 | 0.60 | 0.62 | 0.62 |
+| Resampler, Cubic | 0.74 | 0.71 | 0.69 | 0.69 | 0.69 |
+| Resampler, Quick | 1.13 | 1.10 | 1.07 | 1.08 | 1.08 |
+| Resampler, Good | 1.99 | 2.00 | 1.88 | 1.89 | 1.90 |
+| Resampler, Fine | 5.94 | 5.97 | 5.64 | 5.75 | 5.89 |
+| Resampler, Good, twice as fast | 2.06 | 3.03 | 3.35 | 3.63 | 3.77 |
+| Resampler, Good, speed moving | 2.28 | 2.32 | 2.24 | 2.26 | 2.25 |
+| Resampler, Good, voices in step | 1.99 | 1.62 | 1.24 | 1.23 | 1.22 |
+| Matrix, to 1 | 0.55 | 0.31 | 0.18 | 0.09 | 0.06 |
+| Matrix, to 6 | 0.90 | 0.83 | 0.59 | 0.43 | 0.35 |
+| AllPass, 1000 samples | 0.27 | 0.33 | 0.32 | 0.38 | 0.38 |
+| Reverb | 1.68 | 1.86 | 1.05 | 1.09 | 1.12 |
+| Head | 1.63 | 1.14 | 0.87 | 0.76 | 0.69 |
+| Head, moving | 2.61 | 2.07 | 1.78 | 1.63 | 1.57 |
+| Ears | 16.00 | 8.51 | 4.65 | 2.77 | 1.86 |
+| Ears, moving | 16.96 | 9.48 | 5.69 | 3.83 | 2.91 |
 
-A resampler costs the same for each voice, since each has a place of its own. The filters of `Ears` run once for all its voices, so one voice alone is dear: 16 voices in
-one call take twice the time of one.
+A resampler costs the same for each voice, since each has a place of its own; voices that stand at the same place and speed share their weights and
+cost less. The filters of `Ears` run once for all its voices, so one voice alone is dear: 16 voices in one call take less than twice the time of one.
+With one bank of filters (`EarFilters`) for many `Ears`, a voice costs 1.44 with 32 voices, 1.23 with 64 and 1.13 with 128; moving, 2.55, 2.33 and 2.21.
 
 The filter that follows the speed, on the same kind of machine with nothing else running, median of 5 runs. 16 voices, each at its own speed, which moves; in the last column all of them
 have the same one.
@@ -306,10 +310,10 @@ have the same one.
 | one sample | |
 |---|---|
 | `samples::from_i16` | 0.05 |
-| `samples::to_i16` | 0.32 |
-| `samples::from_i24` | 0.25 |
-| `samples::to_i24` | 0.42 |
-| `samples::from_i24_in_32` | 0.06 |
+| `samples::to_i16` | 0.31 |
+| `samples::from_i24` | 0.24 |
+| `samples::to_i24` | 0.41 |
+| `samples::from_i24_in_32` | 0.05 |
 | `samples::to_i24_in_32` | 0.31 |
 
 Measure on your own machine with `cargo bench --bench times`.
