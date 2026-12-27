@@ -28,11 +28,14 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       # The hashes in tests/every_machine.rs make this a comparison of the bits between all systems.
-      - run: cargo test --features c-api
-      - run: cargo test --release --features c-api
+      - run: cargo test --features c-api,block
+      - run: cargo test --release --features c-api,block
   oldest-rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.88 --profile minimal
-      - run: cargo +1.88 build --features c-api
+      - run: cargo +1.88 build --features c-api,block
+      # The module `block` is for ARM64 only.
+      - run: rustup target add aarch64-unknown-linux-gnu --toolchain 1.88
+      - run: cargo +1.88 check --features block --target aarch64-unknown-linux-gnu

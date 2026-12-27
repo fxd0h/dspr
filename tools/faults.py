@@ -66,12 +66,43 @@ FAULTS = [
     ("c_api.rs", "voice < N && self.0.take", "self.0.take", ["c_gives_the_bits_of_rust"]),
     ("effect.rs", "let mut part = [[0.0; N]; PART];", "let mut part = vec![[0.0; N]; PART];", ["processing_does_not_allocate"]),
 ]
+# The module `block` and its tests exist on ARM64 only. A path from `..` on is a fault in the tests' own model.
+BLOCK_FAULTS = [
+    ("biquad.rs", "self.y = add4(h, l);", "self.y = add4(h, h);", ["block_biquad", "block_biquad_is_exact", "block_biquad_impulse_response", "block_bits_are_the_written_ones"]),
+    ("biquad.rs", "let l = fused4_lane3(k[6], self.y, l);", "let l = add4(mul4(k[6], vdupq_laneq_f32::<3>(self.y)), l);", ["block_biquad", "block_biquad_is_exact"]),
+    ("cascade.rs", "*far = fused_less(c.b2, x, mul(y, c.a2));", "*far = fused(y, neg(c.a2), mul(c.b2, x));", ["block_cascade", "block_cascade_is_exact"]),
+    ("cascade.rs", "near = fused_sub2(y, a1, fused2(x, b1, far));", "near = fused_sub2(y, b1, fused2(x, b1, far));", ["block_cascade", "block_cascade_is_two_filters_in_a_row", "block_bits_are_the_written_ones"]),
+    ("cascade.rs", "far = fused2(b2, x, mul2(y, m2));", "far = fused2(y, m2, mul2(b2, x));", ["block_cascade", "block_cascade_is_exact"]),
+    ("cascade.rs", "        return plain(buffer, c, state);\n", "", ["block_cascade", "block_cascade_is_exact"]),
+    ("cascade.rs", "            plain(buffers[v], &c[v], states[v]);\n        }\n        return;\n", "            let _ = v;\n        }\n", ["block_cascade"]),
+    ("cascade.rs", "fused_sub4(y, a1, fused4(w, b1, s4))", "fused_sub4(y, a1, fused4(w, b1, s2))", ["block_cascade", "block_bits_are_the_written_ones"]),
+    ("cascade.rs", "fused4(b2, w, mul4(y, m2))", "add4(mul4(b2, w), mul4(y, m2))", ["block_cascade"]),
+    ("one_pole.rs", "self.y = fused4_lane3(wy, self.y, s);", "self.y = fused4_lane2(wy, self.y, s);", ["block_one_pole", "block_one_pole_is_exact", "block_one_pole_impulse_response"]),
+    ("one_pole.rs", "let z = neg(o);", "let z = o;", ["block_one_pole_is_exact"]),
+    ("one_pole.rs", "    *state = r.state();", "    drop(std::hint::black_box(vec![1u8]));\n    *state = r.state();", ["block_functions_do_not_allocate"]),
+    ("envelope.rs", "let c = select(mask_ge(p, x[i]), release, attack);", "let c = select(mask_ge(x[i], p), release, attack);", ["block_envelope", "block_envelope_is_exact", "block_envelope_leaves_one_percent_after_its_times"]),
+    ("envelope.rs", "vbslq_f32(vcgeq_f32(p, x), release, attack)", "vbslq_f32(vcgtq_f32(p, x), attack, release)", ["block_envelope", "block_bits_are_the_written_ones"]),
+    ("envelope.rs", "vcgeq_f32(p, floor)", "vcgtq_f32(p, floor)", ["block_envelope_is_silent_below_its_floor"]),
+    ("comb.rs", "let t1 = r[(TAP + 1 + $n) % 8];", "let t1 = r[(TAP + 7 + $n) % 8];", ["block_comb", "block_comb_is_exact"]),
+    ("comb.rs", "let t0 = r[(TAP + $n) % 8];", "let t0 = r[(TAP + 1 + $n) % 8];", ["block_comb_is_a_delay_without_feedback"]),
+    ("comb.rs", "let t1 = r[(TAP + 1 + $from + $n) % 8];", "let t1 = r[(TAP + $from + $n) % 8];", ["block_comb_voices", "block_bits_are_the_written_ones"]),
+    ("curve.rs", "let v = if u < 0.0 { 0.0 } else { v };\n        fused", "fused", ["block_curve", "block_curve_is_exact"]),
+    ("curve.rs", "fused(v, vget_lane_f32::<1>(ab), vget_lane_f32::<1>(a))", "fused(v, vget_lane_f32::<0>(ab), vget_lane_f32::<1>(a))", ["block_curve_passes_its_points_and_is_a_line_with_middle_controls"]),
+    ("curve.rs", "        q = corner(x, first[0], last[0]);\n", "", ["block_curve", "block_curve_is_exact"]),
+    ("curve.rs", "        1\n    }\n}", "        self.points.len() - 1\n    }\n}", ["block_curve_at_its_borders", "block_curve_is_exact"]),
+    ("curve.rs", "controls.len() >= points.len() - 1", "controls.len() + 1 >= points.len() - 1", ["block_curve_at_its_borders"]),
+    ("ops.rs", "0x477F_E000", "0x4780_0000", ["block_ring_holds_every_size"]),
+    ("ops.rs", "matches!(mode >> 22 & 3, 0 | 3)", "matches!(mode >> 22 & 3, 0..=2)", ["block_cascade", "block_cascade_is_exact"]),
+    ("../../tests/block/model.rs", "(true, false) => Flush::Before,", "(true, false) => Flush::After,", ["block_model_agrees_with_the_processor"]),
+]
+if ARM:
+    FAULTS += [("block/" + file, old, new, expected) for file, old, new, expected in BLOCK_FAULTS]
 FAULTS = [fault for fault in FAULTS if fault]
 
 
 def run():
     env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET / "faults" / "target"))
-    r = subprocess.run([os.environ.get("CARGO", "cargo"), "test", "--no-fail-fast", "--lib", "--tests", "--features", "c-api"], cwd=COPY, env=env, capture_output=True, text=True)
+    r = subprocess.run([os.environ.get("CARGO", "cargo"), "test", "--no-fail-fast", "--lib", "--tests", "--features", "c-api,block"], cwd=COPY, env=env, capture_output=True, text=True)
     text = r.stdout + r.stderr
     if "could not compile" in text or "test result" not in text:
         sys.exit("does not build:\n" + text[-3000:])
