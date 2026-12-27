@@ -94,6 +94,7 @@ pub fn weights(kernel: &Kernel, longest: usize, delay: f32, fused: impl Fn(f32, 
     let (whole, part) = if whole >= longest { (longest, 0.0) } else { (whole, delay - whole as f32) };
     let (rows, t) = kernel.at((part * 4_294_967_296.0) as u32);
     let mut w = [0.0; 8];
+    #[allow(clippy::needless_range_loop)] // one index into several arrays, as in the formula
     for k in 0..8 {
         w[k] = fused(rows[1].0[k] - rows[0].0[k], t, rows[0].0[k]);
     }

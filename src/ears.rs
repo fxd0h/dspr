@@ -237,6 +237,7 @@ where
                     } else {
                         read(row, n, eight(from), 0.0)
                     };
+                    #[allow(clippy::needless_range_loop)] // one index into several arrays, as in the formula
                     for i in 0..8 {
                         bus[i] = fused(self.set.from[9 * ear + 1 + i][v], u, bus[i]);
                         if moves {

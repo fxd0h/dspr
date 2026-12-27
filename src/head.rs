@@ -192,6 +192,7 @@ where
     #[inline(always)]
     fn at(self, sample: f32) -> Reading<TAPS> {
         let mut set = [0.0; 3];
+        #[allow(clippy::needless_range_loop)] // one index into several arrays, as in the formula
         for k in 0..3 {
             set[k] = sample.mul_add(self.step[k], self.from[k]);
         }

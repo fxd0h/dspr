@@ -231,6 +231,7 @@ impl<'a, const W: usize> Tape<'a, W> {
             y = values[2 * LINES + k].fused(s[k], y);
         }
         let h = mix(s);
+        #[allow(clippy::needless_range_loop)] // one index into several arrays, as in the formula
         for k in 0..LINES {
             put(L::splat(ROOT_EIGHTH).fused(h[k], z), &self.new[5 + k][n]);
         }
@@ -361,6 +362,7 @@ where
             s[k].store(&mut low[k][first..]);
         }
         if moving {
+            #[allow(clippy::needless_range_loop)] // one index into several arrays, as in the formula
             for k in 0..SETTINGS {
                 values[k].store(&mut set.now[k][first..]);
             }
