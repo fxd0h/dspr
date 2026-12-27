@@ -241,7 +241,7 @@ Nanoseconds for one sample of one voice: the median of 31 rounds, on one core of
 | Comb, 2.5 samples | 1.41 | 0.83 | 0.74 | 0.69 | 0.93 |
 <!-- end of times -->
 
-What came with 0.4 was measured on another machine: one core of an Apple M5 Pro (Rust 1.99) at 4.0 to 4.3 GHz, while other programs used about 7 of its cores, median of 31 rounds.
+What came with 0.4 was measured on another machine: one core of an Apple M5 Pro (Rust 1.98) at 4.0 to 4.3 GHz, while other programs used about 7 of its cores, median of 31 rounds.
 The same unit; do not compare these numbers closely with those above.
 
 | 0.4 | 1 voice | 2 | 4 | 8 | 16 |

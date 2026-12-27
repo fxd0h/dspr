@@ -181,6 +181,9 @@ fn distance_and_pitch_follow_their_formulas() {
     // The listener runs toward it.
     assert!((doppler(340.0, still, [-34.0, 0.0, 0.0], [-9.0, 0.0, 0.0], still) - 1.1).abs() < 1e-15);
     assert_eq!((pitch(0.0), doppler(340.0, still, still, [0.0, 5.0, 0.0], east)), (1.0, 1.0));
+    // Faster than sound: held at 0.95 of it.
+    let fast = |l: f64, s: f64| doppler(340.0, still, [l, 0.0, 0.0], [-9.0, 0.0, 0.0], [s, 0.0, 0.0]);
+    assert!((fast(0.0, 900.0) - 20.0).abs() < 1e-12 && (fast(900.0, 0.0) - 0.05).abs() < 1e-12);
     for n in 0..3125 {
         let [a, b, c, d, e] = [bad[n % 5], bad[n / 5 % 5], bad[n / 25 % 5], bad[n / 125 % 5], bad[n / 625]];
         let pitch = doppler(a, still, [b, 1.0, c], [d, 2.0, 0.0], [e, 0.0, b]);

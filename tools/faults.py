@@ -66,7 +66,7 @@ FAULTS = [
     ("resampler.rs", "self.place &= 0xFFFF_FFFF;", "self.place &= 0xFFFF_0000;", ["resampler", "resampler_moves_its_pitch_without_clicks"]),
     ("resampler.rs", "half / made_for, beta", "half, beta", ["resampler_does_not_fold_high_tones_back"]),
     ("resampler.rs", "between([d, c, b, a]", "between([d, b, c, a]", ["resampler", "resampler_loops"]),
-    ("kernel.rs", "(w / sum) as f32", "w as f32", ["resampler_keeps_tones_and_adds_little"]),
+    ("kernel.rs", "(w / sum) as f32", "(w / sum.sqrt()) as f32", ["resampler_keeps_tones_and_adds_little"]),
     ("kernel.rs", "bessel(beta * (1.0", "bessel(0.5 * beta * (1.0", ["resampler_is_close_to_its_kernel", "resampler_keeps_tones_and_adds_little"]),
     ("math.rs", "(0..12).rev().fold(0.0, |sum, k| 1.0", "(0..5).rev().fold(0.0, |sum, k| 1.0", ["close_to_the_functions_of_the_system"]),
     ("samples.rs", "if x.is_nan() { 0.0 }", "if x.is_nan() { 1.0 }", ["samples_come_back_as_they_were"]),
