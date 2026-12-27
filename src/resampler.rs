@@ -58,6 +58,10 @@ pub enum Quality {
 /// The first output belongs to the first input, so nothing is late; instead the voice reads [`ahead`](Resampler::ahead) samples more than it has played. Where a
 /// buffer ends too early, silence follows: that is how a sound ends. To go on without a gap, give at least what `needs` says.
 ///
+/// Voices of one `Resampler` that began together and always had the same speed share their weights, so the two sides of a stereo sound, or the layers of one engine, cost
+/// less in one `Resampler` than each in its own. A whole speed, such as 1, costs less too. For a whole file and two fixed rates, a converter made for just these rates
+/// gets more quality out of the same time; this one can change its speed at every sample.
+///
 /// The filter is made for one speed, the fastest one at which no high tones fold back into the sound. A higher speed is allowed, but then they do. The place is
 /// kept in whole steps of 1 / 2^32 sample, so it does not drift with rounding, and the speed is rounded to the same steps.
 ///

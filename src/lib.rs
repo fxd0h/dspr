@@ -16,7 +16,7 @@
 //! | [`Resampler`] | plays each voice at a speed of its own, which may move: another sample rate, another pitch |
 //! | [`AllPass`], [`Reverb`] | an all-pass with a delay, and a room made of such parts |
 //! | [`space`] | how loud a sound is over a distance, its pitch when it moves, and its side |
-//! | [`Head`], [`Ears`] | put voices around a listener with headphones: left and right, or with height, front and back too |
+//! | [`Head`], [`Ears`] | put voices around a listener with headphones: left and right, or with height, front and back too; [`EarFilters`] for more than 16 voices |
 //! | [`Compressor`], [`Limiter`] | turn loud parts down; keep every sample below a ceiling |
 //! | [`Curve`] | reads values from a drawn curve, such as volume over distance |
 //! | [`block`](https://docs.rs/dspr/latest/dspr/block/index.html) | functions for fixed blocks of 256 samples, quicker for filters of one voice; ARM64 only, with the feature `block` |
@@ -59,7 +59,7 @@
 //! # In the audio thread
 //!
 //! Processing calls and settings do not allocate, lock or wait. Only the `new` of [`Comb`], [`Delay`], [`AllPass`], [`Reverb`],
-//! [`Resampler`], [`Head`], [`Ears`], [`Limiter`] and [`Curve`] allocates. A NaN or an infinity in the
+//! [`Resampler`], [`Head`], [`Ears`], [`EarFilters`], [`Limiter`] and [`Curve`] allocates. A NaN or an infinity in the
 //! input stays in the memory of a filter until [`Effect::reset`].
 
 #![deny(unsafe_op_in_unsafe_fn)]

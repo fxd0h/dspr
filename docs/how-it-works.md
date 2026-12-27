@@ -61,7 +61,11 @@ with L, and rounding errors cannot pile up.
 
 A measured head gives a response of a few hundred numbers for each direction and ear. To run it for each voice costs as many steps. `Ears` takes each response apart: a delay, and a
 weighted sum of eight filters which are the same for all directions. The voices are then delayed, weighted and added up into eight sums for each ear, and only these go through the
-filters. So the filters cost the same for one voice and for sixteen.
+filters. So the filters cost the same for one voice and for sixteen, and with `EarFilters` for any number.
+
+While a sound moves, its delay lies at another place between two samples for every output, and each place has weights of its own. For a slow move they are made only for every eighth
+output: the sound is read once with the weights before and once with those behind, and the result goes in a straight line from the one to the other. Against the moving tone itself this
+is no worse than weights for every output: a test compares the two.
 
 Eight filters were chosen because they bring the error (1.3 and 1.5 dB) down to the difference between the two ears of the same dummy (1.6 and 1.5 dB). Four would leave
 2.1 dB, sixteen 0.5 dB before the grid of directions adds its part.

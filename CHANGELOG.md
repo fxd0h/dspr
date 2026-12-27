@@ -10,6 +10,7 @@ The bits of all results of 0.3.0 stay the same.
 - New: `space`, for the volume over a distance, the Doppler effect and the direction of a sound.
 - New: `AllPass` and `Reverb`.
 - New: `Head` and `Ears`, for voices around a listener with headphones. The numbers of `Ears` come from the SADIE II database.
+- New: `EarFilters`, one bank of filters for any number of `Ears`, for more than 16 voices.
 - All of them have a C interface.
 
 ## 0.3.0
