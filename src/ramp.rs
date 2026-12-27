@@ -3,6 +3,8 @@
 
 //! Settings that move in a straight line to a new value, sample by sample.
 
+use crate::lanes::fused;
+
 /// K settings for each of N voices.
 ///
 /// A move over `samples` samples uses, at its n-th sample, the value before it plus one step, and at the last one exactly the target.
@@ -16,7 +18,7 @@ pub struct Ramp<const N: usize, const K: usize> {
 }
 
 /// A step that changes no number, not even a -0.
-const REST: f32 = -0.0;
+pub const REST: f32 = -0.0;
 
 impl<const N: usize, const K: usize> Ramp<N, K> {
     pub fn new(values: [f32; K]) -> Self {
@@ -78,5 +80,80 @@ impl<const N: usize, const K: usize> Ramp<N, K> {
             }
         }
         core::array::from_fn(|k| self.now[k][voice])
+    }
+}
+
+/// K settings for each of N voices, where every sample of a move can be reached at once.
+///
+/// Sample n of a move over `samples` samples, counted from 1, has the value `fused(n, step, from)`, and the last one exactly the target.
+#[derive(Clone, Debug)]
+pub struct Glide<const N: usize, const K: usize> {
+    pub from: [[f32; N]; K],
+    pub step: [[f32; N]; K],
+    target: [[f32; N]; K],
+    /// Samples of the move that are over, and those to come. Both are 0 for a voice that stands still, and its `from` is the target.
+    pub done: [u32; N],
+    left: [u32; N],
+}
+
+impl<const N: usize, const K: usize> Glide<N, K> {
+    pub fn new(values: [f32; K]) -> Self {
+        let from = values.map(|v| [v; N]);
+        Glide { from, step: [[REST; N]; K], target: from, done: [0; N], left: [0; N] }
+    }
+
+    pub fn go(&mut self, voice: usize, to: [f32; K], samples: u32) {
+        let done = self.done[voice] as f32;
+        for (k, to) in to.into_iter().enumerate() {
+            self.target[k][voice] = to;
+            if samples == 0 {
+                self.from[k][voice] = to;
+                self.step[k][voice] = REST;
+            } else {
+                let from = if done > 0.0 { fused(done, self.step[k][voice], self.from[k][voice]) } else { self.from[k][voice] };
+                self.from[k][voice] = from;
+                self.step[k][voice] = (to - from) / samples as f32;
+            }
+        }
+        (self.done[voice], self.left[voice]) = (0, samples);
+    }
+
+    fn end(&mut self, voice: usize) {
+        self.go(voice, core::array::from_fn(|k| self.target[k][voice]), 0);
+    }
+
+    /// Goes to the end of all moves.
+    pub fn finish(&mut self) {
+        (0..N).for_each(|voice| self.end(voice));
+    }
+
+    pub fn moves(&self, voice: usize) -> bool {
+        self.left[voice] > 0
+    }
+
+    /// How many of the next `length` samples can go in one loop, in which each voice either moves or stands still, and whether one moves.
+    #[inline(always)]
+    pub fn stretch(&mut self, length: usize) -> (usize, bool) {
+        let (mut count, mut moving) = (length, false);
+        for voice in 0..N {
+            if self.left[voice] == 1 {
+                self.end(voice);
+            } else if self.left[voice] > 1 {
+                moving = true;
+                count = count.min(self.left[voice] as usize - 1);
+            }
+        }
+        (count, moving)
+    }
+
+    /// Behind a loop of `count` samples that [`stretch`](Glide::stretch) allowed.
+    #[inline(always)]
+    pub fn go_on(&mut self, count: usize) {
+        for voice in 0..N {
+            if self.left[voice] > 0 {
+                self.done[voice] += count as u32;
+                self.left[voice] -= count as u32;
+            }
+        }
     }
 }

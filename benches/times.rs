@@ -6,7 +6,8 @@
 //! their times hold a copy of the input too. On a Mac the biquads of Apple's Accelerate stand beside them, and the crate `biquad`
 //! everywhere. Close other programs first.
 //!
-//! With `--features block` on ARM64 the functions of the module `block` are measured too. `-- --block` leaves out all that has no counterpart there.
+//! With `--features block` on ARM64 the functions of the module `block` are measured too. `-- --block` leaves out all that has no counterpart there,
+//! and `-- --only NAME` all cases whose name does not begin so.
 
 use dspr::design::{self, SvfCoefficients};
 use dspr::*;
@@ -41,6 +42,14 @@ fn clock() -> Option<f64> {
     None
 }
 
+/// The speeds of the voices of a resampler.
+#[derive(Clone, Copy)]
+enum Paces {
+    One,
+    Own,
+    Moving,
+}
+
 #[derive(Default)]
 struct Cases(Vec<Case>);
 
@@ -54,6 +63,11 @@ impl Cases {
     }
 
     fn run(&mut self) {
+        // `-- --only NAME` keeps the cases whose name begins so.
+        let mut words = std::env::args().skip_while(|word| word != "--only").skip(1);
+        if let Some(name) = words.next() {
+            self.0.retain(|case| case.name.starts_with(&name));
+        }
         let before = clock();
         for round in 0..ROUNDS + 2 {
             for case in &mut self.0 {
@@ -136,16 +150,32 @@ where
         four.iter_mut().for_each(|biquad| biquad.process(black_box(&mut block)));
     });
     let sound: Vec<f32> = (0..8).flat_map(|n| noise::<1>(n + 9)).flatten().collect();
-    for (name, quality, speed) in [
-        ("Resampler, Linear", Quality::Linear, 0.91875),
-        ("Resampler, Cubic", Quality::Cubic, 0.91875),
-        ("Resampler, Quick", Quality::Quick, 0.91875),
-        ("Resampler, Good", Quality::Good, 0.91875),
-        ("Resampler, Fine", Quality::Fine, 0.91875),
-        ("Resampler, Good, twice as fast", Quality::Good, 2.0),
+    let slow = 0.91875;
+    for (name, quality, speed, paces) in [
+        ("Resampler, Linear", Quality::Linear, slow, Paces::Own),
+        ("Resampler, Cubic", Quality::Cubic, slow, Paces::Own),
+        ("Resampler, Quick", Quality::Quick, slow, Paces::Own),
+        ("Resampler, Good", Quality::Good, slow, Paces::Own),
+        ("Resampler, Fine", Quality::Fine, slow, Paces::Own),
+        ("Resampler, Good, twice as fast", Quality::Good, 2.0, Paces::Own),
+        ("Resampler, Quick, moving", Quality::Quick, slow, Paces::Moving),
+        ("Resampler, Good, moving", Quality::Good, slow, Paces::Moving),
+        ("Resampler, Quick, one pace", Quality::Quick, slow, Paces::One),
+        ("Resampler, Good, one pace", Quality::Good, slow, Paces::One),
+        ("Resampler, Fine, one pace", Quality::Fine, slow, Paces::One),
+        ("Resampler, Quick, speed 1", Quality::Quick, 1.0, Paces::One),
+        ("Resampler, Good, speed 1", Quality::Good, 1.0, Paces::One),
     ] {
         let (sound, mut at, mut block) = (sound.clone(), [0; N], noise::<N>(1));
         let mut resampler = Resampler::<N>::new(quality, speed);
+        for v in 0..N {
+            let own = speed * (1.0 - 0.01 * v as f64);
+            match paces {
+                Paces::One => {}
+                Paces::Own => resampler.move_to(v, own, 0),
+                Paces::Moving => resampler.move_to(v, own * 0.9, u32::MAX),
+            }
+        }
         cases.add(name, N, move || {
             let sounds = [Looped { sound: black_box(&sound), start: 0, end: 2048 }; N];
             resampler.process_loops(&sounds, &mut at, black_box(&mut block));
@@ -356,6 +386,26 @@ mod accelerate {
     }
 }
 
+/// Many voices through one bank of filters, 16 in each `Ears`.
+fn crowds(cases: &mut Cases) {
+    for (moving, name) in [(false, "Ears, one bank"), (true, "Ears, one bank, moving")] {
+        for voices in [32, 64, 128] {
+            let mut crowd = vec![Ears::<16>::new(RATE, Model::Ku100); voices / 16];
+            for ears in &mut crowd {
+                (0..16).for_each(|v| ears.move_to(v, [1.0, 0.0, 0.0], 1.0, if moving { u32::MAX } else { 0 }));
+            }
+            let mut filters = EarFilters::new(RATE, Model::Ku100);
+            let (input, mut buses, mut sum) = (noise::<16>(1), vec![[0.0f32; 16]; FRAMES], vec![[0.0f32; 2]; FRAMES]);
+            cases.add(name, voices, move || {
+                sum.fill([0.0; 2]);
+                buses.fill([0.0; 16]);
+                crowd.iter_mut().for_each(|ears| ears.add_to_buses(black_box(&input), &mut buses));
+                filters.add(&buses, black_box(&mut sum));
+            });
+        }
+    }
+}
+
 fn conversions(cases: &mut Cases) {
     let sound: Vec<f32> = noise::<1>(1).into_iter().flatten().collect();
     macro_rules! both {
@@ -376,6 +426,7 @@ fn main() {
     // `-- --new` leaves out all but what 0.4 brought.
     if std::env::args().any(|arg| arg == "--new") {
         conversions(&mut cases);
+        crowds(&mut cases);
         effects::<1>(&mut cases);
         effects::<2>(&mut cases);
         effects::<4>(&mut cases);
@@ -409,6 +460,7 @@ fn main() {
         cases.add("crate biquad, DirectForm2Transposed", 1, move || y.iter_mut().zip(black_box(&x)).for_each(|(y, x)| *y = [filter.run(x[0])]));
     }
     conversions(&mut cases);
+    crowds(&mut cases);
     effects::<1>(&mut cases);
     effects::<2>(&mut cases);
     effects::<4>(&mut cases);

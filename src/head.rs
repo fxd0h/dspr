@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
 
-use crate::delay_line::{weights, Doubled};
+use crate::delay_line::{read, read_moving, read_moving_plain, read_still, weights, Lines, PART, SLOW};
 use crate::design::limited;
 use crate::kernel::Kernel;
-use crate::lanes::{fused, run, Lanes, Voices, Width, Work, F4};
+use crate::lanes::{fused, run, Voices, Width, Work};
 use crate::math::{acos, cos};
-use crate::ramp::Ramp;
+use crate::ramp::Glide;
 use core::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
@@ -40,12 +40,16 @@ use std::sync::Arc;
 /// y[n] = fused(pole, y[n-1], u);  sum[n] = sum[n] + y[n]
 /// ```
 ///
+/// While a voice moves, its settings at sample m of the move, counted from 1, are `fused(m, step, from)`. With a delay that moves by at most 1/128 for each sample, `u0` and
+/// `u1` are read with the settings for `m0` and `m0 + 8`, where `m0` is the largest multiple of 8 below m, and `u = fused((m - m0) / 8, u1 - u0, u0)`. A sound that goes
+/// around the head once in a second stays below that. A faster one has settings for each sample.
+///
 /// The delay and the filter are those of C. P. Brown and R. O. Duda, "A Structural Model for Binaural Sound Synthesis", IEEE Transactions on Speech and Audio Processing,
 /// 1998, without their model of the outer ear. The pole of their filter is the same for every direction, so one for each ear serves all voices.
 #[derive(Clone, Debug)]
 pub struct Head<const N: usize> {
     kernel: Arc<Kernel>,
-    lines: Doubled<N>,
+    lines: Lines<N>,
     /// Samples that a sound needs over the radius of the head, and the longest delay.
     radius: f64,
     longest: usize,
@@ -54,11 +58,9 @@ pub struct Head<const N: usize> {
     pole: f32,
     last: [f32; 2],
     /// Delay, b0 and b1 for the left ear, then for the right one.
-    set: Ramp<N, 6>,
+    set: Glide<N, 6>,
 }
 
-/// Samples that are done in one go.
-const PART: usize = 64;
 /// Weights for one output.
 const TAPS: usize = 9;
 
@@ -77,8 +79,8 @@ where
         // s = 2 (1 - 1/z) / (1 + 1/z) with the time in samples, and the corner of the shadow at 2 / radius.
         let corner = 2.0 / radius;
         let pole = ((2.0 - corner) / (2.0 + corner)) as f32;
-        let kernel = Arc::new(Kernel::new(8, 7, 0.9, 4.0));
-        let mut new = Head { kernel, lines: Doubled::new(longest + TAPS + PART), radius, longest, corner, pole, last: [0.0; 2], set: Ramp::new([0.0; 6]) };
+        let kernel = Arc::new(Kernel::new(8, 6, 0.9, 4.0));
+        let mut new = Head { kernel, lines: Lines::new(longest + TAPS), radius, longest, corner, pole, last: [0.0; 2], set: Glide::new([0.0; 6]) };
         (0..N).for_each(|voice| new.move_to(voice, 0.0, 1.0, 0));
         new
     }
@@ -109,7 +111,21 @@ where
     #[inline(always)]
     fn nine(kernel: &Kernel, longest: usize, [delay, b0, b1]: [f32; 3], fused: impl Fn(f32, f32, f32) -> f32) -> (usize, [f32; TAPS]) {
         let (whole, r) = weights(kernel, longest, delay, &fused);
-        (whole, core::array::from_fn(|k| fused(b0, if k < 8 { r[k] } else { 0.0 }, b1 * if k > 0 { r[k - 1] } else { 0.0 })))
+        let (mut near, mut far) = ([0.0; TAPS], [0.0; TAPS]);
+        near[..8].copy_from_slice(&r);
+        far[1..].copy_from_slice(&r);
+        let mut w = [0.0; TAPS];
+        for k in 0..TAPS {
+            w[k] = fused(b0, near[k], b1 * far[k]);
+        }
+        (whole, w)
+    }
+
+    /// Delay, b0 and b1 of one ear for one voice, and their steps.
+    #[inline(always)]
+    fn settings(&self, ear: usize, v: usize) -> ([f32; 3], [f32; 3]) {
+        let of = |all: &[[f32; N]; 6]| [all[3 * ear][v], all[3 * ear + 1][v], all[3 * ear + 2][v]];
+        (of(&self.set.from), of(&self.set.step))
     }
 
     /// Adds a block of voices to the sum.
@@ -129,15 +145,22 @@ where
         assert_eq!(voices.len(), sum.len(), "the voices and the sum are not of the same length");
         for (frame, sum) in voices.iter().zip(sum) {
             let mut u = [[0.0; N]; 2];
+            self.lines.put(&[*frame]);
+            self.set.stretch(1);
             for v in 0..N {
-                self.lines.put(v, 0, frame[v]);
-                let s = self.set.next(v);
-                for (ear, set) in [[s[0], s[1], s[2]], [s[3], s[4], s[5]]].into_iter().enumerate() {
-                    let (whole, w) = Self::nine(&self.kernel, self.longest, set, fused);
-                    let x = self.lines.last::<TAPS>(v, 0, whole);
-                    u[ear][v] = (0..TAPS).fold(0.0, |u, k| fused(w[TAPS - 1 - k], x[k], u));
+                let (row, n) = self.lines.row(v);
+                for (ear, u) in u.iter_mut().enumerate() {
+                    let (from, step) = self.settings(ear, v);
+                    let nine = |set| Self::nine(&self.kernel, self.longest, set, fused);
+                    u[v] = if self.set.moves(v) {
+                        let at = |m: f32| nine(core::array::from_fn(|k| fused(m, step[k], from[k])));
+                        read_moving_plain(row, n, self.set.done[v] + 1, step[0].abs() <= SLOW, at)
+                    } else {
+                        read(row, n, nine(from))
+                    };
                 }
             }
+            self.set.go_on(1);
             for (ear, mut u) in u.into_iter().enumerate() {
                 let mut half = N / 2;
                 while half > 0 {
@@ -172,40 +195,25 @@ where
         let Add(head, mut from, mut to) = self;
         let mut u = [[[0.0f32; PART]; N]; 2];
         while !from.is_empty() {
-            let (count, moving) = head.set.stretch(from.len().min(PART));
+            let (count, _) = head.set.stretch(from.len().min(PART));
             let (now, sum);
             (now, from) = from.split_at(count);
             (sum, to) = to.split_at_mut(count);
+            head.lines.put(now);
             for v in 0..N {
-                now.iter().enumerate().for_each(|(n, frame)| head.lines.put(v, n, frame[v]));
+                let (row, n) = head.lines.row(v);
                 for (ear, u) in u.iter_mut().enumerate() {
-                    let u = &mut u[v][..count];
-                    let mut set: [f32; 3] = core::array::from_fn(|k| head.set.now[3 * ear + k][v]);
-                    let step: [f32; 3] = core::array::from_fn(|k| head.set.step[3 * ear + k][v]);
-                    let weights = |set| Head::<N>::nine(&head.kernel, head.longest, set, f32::mul_add);
-                    if moving {
-                        for (n, u) in u.iter_mut().enumerate() {
-                            (0..3).for_each(|k| set[k] += step[k]);
-                            let (whole, w) = weights(set);
-                            let x = head.lines.last::<TAPS>(v, n, whole);
-                            *u = (0..TAPS).fold(0.0, |sum, k| w[TAPS - 1 - k].mul_add(x[k], sum));
-                        }
-                        (0..3).for_each(|k| head.set.now[3 * ear + k][v] = set[k]);
-                        continue;
-                    }
-                    let (whole, w) = weights(set);
-                    let x = head.lines.row::<TAPS>(v, count, whole);
-                    let (fours, rest) = u.as_chunks_mut::<4>();
-                    let done = 4 * fours.len();
-                    for (n, four) in fours.iter_mut().enumerate() {
-                        let x = &x[4 * n..][..TAPS + 3];
-                        (0..TAPS).fold(F4::splat(0.0), |sum, k| F4::splat(w[TAPS - 1 - k]).fused(F4::load(&x[k..][..4]), sum)).store(four);
-                    }
-                    for (n, u) in rest.iter_mut().enumerate() {
-                        *u = (0..TAPS).fold(0.0, |sum, k| w[TAPS - 1 - k].mul_add(x[done + n + k], sum));
+                    let (u, (from, step)) = (&mut u[v][..count], head.settings(ear, v));
+                    let nine = |set| Head::<N>::nine(&head.kernel, head.longest, set, f32::mul_add);
+                    if head.set.moves(v) {
+                        let at = |m: f32| nine([m.mul_add(step[0], from[0]), m.mul_add(step[1], from[1]), m.mul_add(step[2], from[2])]);
+                        read_moving(row, n, head.set.done[v], step[0].abs() <= SLOW, at, u);
+                    } else {
+                        read_still(row, n, nine(from), u);
                     }
                 }
             }
+            head.set.go_on(count);
             for (ear, u) in u.iter_mut().enumerate() {
                 let mut half = N / 2;
                 while half > 0 {

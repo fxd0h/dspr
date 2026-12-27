@@ -6,19 +6,25 @@
 use crate::math::{bessel, sin};
 use core::f64::consts::PI;
 
-/// `(1 << steps) + 1` rows of `taps` weights. Weight k of row r belongs to the sample `k - (taps / 2 - 1)` when the place is `r / 2^steps`.
+/// Eight weights, so placed that no cache line cuts them.
+#[derive(Clone, Copy, Debug)]
+#[repr(C, align(32))]
+pub struct Weights(pub [f32; 8]);
+
+/// `(1 << steps) + 1` rows of `taps` weights, a multiple of 8. Weight k of row r belongs to the sample `k - (taps / 2 - 1)` when the place is `r / 2^steps`.
 #[derive(Debug)]
 pub struct Kernel {
-    pub taps: usize,
-    pub steps: u32,
-    rows: Vec<f32>,
+    /// Eights in a row.
+    eights: usize,
+    steps: u32,
+    rows: Vec<Weights>,
 }
 
 impl Kernel {
     /// `half` is the frequency where half of the level is left, as a part of half the sample rate, and `beta` the shape of the window.
     pub fn new(taps: usize, steps: u32, half: f64, beta: f64) -> Self {
         let count = (1 << steps) + 1;
-        let mut rows = Vec::with_capacity(taps * count);
+        let mut rows = Vec::with_capacity(taps / 8 * count);
         let mut row = vec![0.0; taps];
         for r in 0..count {
             let place = r as f64 / f64::from(1u32 << steps);
@@ -29,16 +35,16 @@ impl Kernel {
             }
             // A steady sound must come out at its level from every row.
             let sum: f64 = row.iter().sum();
-            rows.extend(row.iter().map(|w| (w / sum) as f32));
+            rows.extend(row.as_chunks::<8>().0.iter().map(|eight| Weights(eight.map(|w| (w / sum) as f32))));
         }
-        Kernel { taps, steps, rows }
+        Kernel { eights: taps / 8, steps, rows }
     }
 
     /// The two rows around a place in 1 / 2^32 of a sample, one after the other, and how far it is from the first to the second.
     #[inline(always)]
-    pub fn at(&self, place: u32) -> (&[f32], f32) {
+    pub fn at(&self, place: u32) -> (&[Weights], f32) {
         let row = (place >> (32 - self.steps)) as usize;
-        (&self.rows[row * self.taps..][..2 * self.taps], crate::resampler::part(place << self.steps))
+        (&self.rows[row * self.eights..][..2 * self.eights], crate::resampler::part(place << self.steps))
     }
 }
 

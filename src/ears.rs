@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
 
-use crate::delay_line::{weights, Doubled};
+use crate::delay_line::{read, read_moving, read_moving_plain, read_still, weights, Lines, PART, SLOW};
 use crate::design::limited;
 use crate::ears_table::{Table, KEMAR, KU100};
 use crate::kernel::{windowed, Kernel};
-use crate::lanes::{fused, run, Lanes, Voices, Width, Work, F4};
+use crate::lanes::{fused, run, sums, Lanes, Voices, Width, Work, F4};
 use crate::math::acos;
-use crate::ramp::Ramp;
+use crate::ramp::{Glide, REST};
 use core::f64::consts::PI;
 use std::sync::Arc;
 
@@ -19,6 +19,17 @@ pub enum Model {
     Ku100,
     /// KEMAR: a head with shoulders and chest.
     Kemar,
+}
+
+impl Model {
+    /// The table, and samples for one of its own.
+    fn at(self, rate: f64) -> (&'static Table, f64) {
+        let table = match self {
+            Model::Ku100 => &KU100,
+            Model::Kemar => &KEMAR,
+        };
+        (table, limited(rate, 8000.0, 192_000.0) / 48000.0)
+    }
 }
 
 /// Puts N voices around a listener with headphones, with height and with front and back, and adds them to a stereo sum. [`Head`](crate::Head) is a simpler one,
@@ -61,26 +72,52 @@ pub enum Model {
 /// ```text
 /// u[v] = fused(r[k], x[v][n - whole - k], u[v])                     from 0, for k = 7, 6, ... 0
 /// bus[n][i] = fused(gain[v][i], u[v], bus[n][i])                    from 0, for v = 0 ... N-1 and i = 0 ... 7
+/// bus[n][i] = fused(step[v][i], m u[v], bus[n][i])                  right behind it, while the voice moves
 /// s[i] = fused(F[t][i], bus[n - t][i], s[i])                        from 0, for t = 0 ... T-1
-/// sum[n] = sum[n] + (((s0 + s4) + (s2 + s6)) + ((s1 + s5) + (s3 + s7)))
+/// sum[n] = sum[n] + (((s0 + s4) + (s1 + s5)) + ((s2 + s6) + (s3 + s7)))
+/// ```
+///
+/// Here m counts the samples of the move from 1, `gain` stays that of its beginning, and the delay moves as in [`Head`](crate::Head).
+///
+/// # More than 16 voices
+///
+/// The filters cost the same for any number of voices. [`add_to_buses`](Ears::add_to_buses) stops in front of them, so many `Ears` can share one [`EarFilters`]:
+///
+/// ```
+/// use dspr::{EarFilters, Ears, Model};
+///
+/// let mut crowd = vec![Ears::<16>::new(48000.0, Model::Ku100); 8];
+/// let mut filters = EarFilters::new(48000.0, Model::Ku100);
+/// let (voices, mut sum) = ([[0.1f32; 16]; 256], [[0.0f32; 2]; 256]);
+/// let mut buses = [[0.0f32; 16]; 256];
+/// crowd.iter_mut().for_each(|ears| ears.add_to_buses(&voices, &mut buses));
+/// filters.add(&buses, &mut sum);
+/// assert!(sum[255][0] > 1.0);
 /// ```
 #[derive(Clone, Debug)]
 pub struct Ears<const N: usize> {
     table: &'static Table,
     kernel: Arc<Kernel>,
-    /// One number for each of the eight filters, tap after tap.
-    filters: Arc<[[f32; 8]]>,
-    lines: Doubled<N>,
+    lines: Lines<N>,
     longest: usize,
     /// Samples for one step of the table's delays.
     stretch: f64,
-    /// For each ear the last `T - 1` frames of the eight sums, and room for a part.
-    buses: [Vec<[f32; 8]>; 2],
     /// Delay and eight gains for the left ear, then for the right one.
-    set: Ramp<N, 18>,
+    set: Glide<N, 18>,
+    filters: EarFilters,
 }
 
-const PART: usize = 64;
+/// The sixteen filters of [`Ears`], for more voices than one `Ears` has: see there. The buses are eight sums for the left ear, then eight for the right one.
+#[derive(Clone, Debug)]
+pub struct EarFilters {
+    /// One number for each of the eight filters, tap after tap.
+    taps: Arc<[[f32; 8]]>,
+    /// The past of the buses, and room for some parts.
+    past: Vec<[f32; 16]>,
+    /// Where the next frame goes.
+    at: usize,
+}
+
 const TAPS: usize = 48;
 /// Places on a ring of the table, and degrees between two of them.
 const AROUND: usize = 24;
@@ -92,41 +129,19 @@ where
 {
     /// All voices in front, at full level. The rate is limited to the range from 8,000 to 192,000 Hz. This allocates the delay lines and the filters.
     pub fn new(rate: f64, model: Model) -> Self {
-        let table = match model {
-            Model::Ku100 => &KU100,
-            Model::Kemar => &KEMAR,
-        };
-        let stretch = limited(rate, 8000.0, 192_000.0) / 48000.0;
+        let (table, stretch) = model.at(rate);
         let longest = (f64::from(table.delays.iter().copied().max().unwrap_or(0)) / 256.0 * stretch) as usize + 1;
-        let new = Ears {
+        let mut new = Ears {
             table,
-            kernel: Arc::new(Kernel::new(8, 7, 0.9, 4.0)),
-            filters: Self::filters(table, stretch).into(),
-            lines: Doubled::new(longest + 8 + PART),
+            kernel: Arc::new(Kernel::new(8, 6, 0.9, 4.0)),
+            lines: Lines::new(longest + 8),
             longest,
             stretch,
-            buses: [(); 2].map(|()| Vec::new()),
-            set: Ramp::new([0.0; 18]),
+            set: Glide::new([0.0; 18]),
+            filters: EarFilters::new(rate, model),
         };
-        let mut new = Ears { buses: [(); 2].map(|()| vec![[0.0; 8]; new.filters.len() - 1 + PART]), ..new };
         (0..N).for_each(|voice| new.move_to(voice, [0.0, 0.0, 1.0], 1.0, 0));
         new
-    }
-
-    /// The filters at another sample rate: read between their samples, with all that has no place at a lower rate taken away.
-    fn filters(table: &Table, stretch: f64) -> Vec<[f32; 8]> {
-        let one = |t: usize, i: usize| f64::from(table.filters[8 * t + i]) / 32767.0;
-        if stretch == 1.0 {
-            return (0..TAPS).map(|t| core::array::from_fn(|i| one(t, i) as f32)).collect();
-        }
-        // Four samples more on both sides keep what the reading spreads; they make all voices later by the same time.
-        let narrow = if stretch < 1.0 { stretch } else { 1.0 };
-        let count = ((TAPS + 8) as f64 * stretch) as usize + 1;
-        let tap = |n: usize, i: usize| {
-            let place = n as f64 / stretch - 4.0;
-            (0..TAPS).map(|t| one(t, i) * windowed(t as f64 - place, 4.0 / narrow, narrow)).sum::<f64>() * narrow / stretch
-        };
-        (0..count).map(|n| core::array::from_fn(|i| tap(n, i) as f32)).collect()
     }
 
     /// Moves one voice over the next `samples` samples; 0 sets it at once, which can be heard as a click. `toward` points from the listener to the sound: how far to the
@@ -185,32 +200,52 @@ where
     /// If the two are not of the same length.
     pub fn add_plain(&mut self, voices: &[[f32; N]], sum: &mut [[f32; 2]]) {
         assert_eq!(voices.len(), sum.len(), "the voices and the sum are not of the same length");
-        let past = self.filters.len() - 1;
         for (frame, sum) in voices.iter().zip(sum) {
-            let sets: [[f32; 18]; N] = core::array::from_fn(|v| self.set.next(v));
-            (0..N).for_each(|v| self.lines.put(v, 0, frame[v]));
-            for ear in 0..2 {
-                let mut bus = [0.0; 8];
-                for (v, set) in sets.iter().enumerate() {
-                    let set = &set[9 * ear..][..9];
-                    let (whole, r) = weights(&self.kernel, self.longest, set[0], fused);
-                    let x = self.lines.last::<8>(v, 0, whole);
-                    let u = (0..8).fold(0.0, |u, k| fused(r[7 - k], x[k], u));
+            let mut bus = [[0.0; 16]];
+            self.add_to_buses_plain(&[*frame], &mut bus);
+            self.filters.add_plain(&bus, core::slice::from_mut(sum));
+        }
+    }
+
+    /// Adds a block of voices to the sixteen buses in front of the filters, for an [`EarFilters`] of the same rate and model. [`add`](Ears::add) gives the same bits as this
+    /// with buses of 0 and then the filters. Do not mix the two ways for one `Ears`.
+    ///
+    /// # Panics
+    /// If the two are not of the same length.
+    pub fn add_to_buses(&mut self, voices: &[[f32; N]], buses: &mut [[f32; 16]]) {
+        assert_eq!(voices.len(), buses.len(), "the voices and the buses are not of the same length");
+        run(ToBuses(self, voices, buses));
+    }
+
+    /// The same bits as [`add_to_buses`](Ears::add_to_buses), from the formulas line by line.
+    ///
+    /// # Panics
+    /// If the two are not of the same length.
+    pub fn add_to_buses_plain(&mut self, voices: &[[f32; N]], buses: &mut [[f32; 16]]) {
+        assert_eq!(voices.len(), buses.len(), "the voices and the buses are not of the same length");
+        for (frame, bus) in voices.iter().zip(buses) {
+            self.lines.put(&[*frame]);
+            self.set.stretch(1);
+            for (ear, bus) in bus.as_chunks_mut::<8>().0.iter_mut().enumerate() {
+                for v in 0..N {
+                    let (row, n) = self.lines.row(v);
+                    let (from, step) = (self.set.from[9 * ear][v], self.set.step[9 * ear][v]);
+                    let eight = |delay| weights(&self.kernel, self.longest, delay, fused);
+                    let (moves, now) = (self.set.moves(v), self.set.done[v] + 1);
+                    let u = if moves {
+                        read_moving_plain(row, n, now, step.abs() <= SLOW, |m| eight(fused(m, step, from)))
+                    } else {
+                        read(row, n, eight(from))
+                    };
                     for i in 0..8 {
-                        bus[i] = fused(set[1 + i], u, bus[i]);
+                        bus[i] = fused(self.set.from[9 * ear + 1 + i][v], u, bus[i]);
+                        if moves {
+                            bus[i] = fused(self.set.step[9 * ear + 1 + i][v], now as f32 * u, bus[i]);
+                        }
                     }
                 }
-                let buses = &mut self.buses[ear];
-                buses[past] = bus;
-                let mut s = [0.0; 8];
-                for (t, f) in self.filters.iter().enumerate() {
-                    for i in 0..8 {
-                        s[i] = fused(f[i], buses[past - t][i], s[i]);
-                    }
-                }
-                sum[ear] += ((s[0] + s[4]) + (s[2] + s[6])) + ((s[1] + s[5]) + (s[3] + s[7]));
-                buses.copy_within(1..=past, 0);
             }
+            self.set.go_on(1);
             self.lines.go_on(1);
         }
     }
@@ -218,28 +253,190 @@ where
     /// Forgets the sound so far, as if new. Moves end at their targets.
     pub fn reset(&mut self) {
         self.lines.clear();
-        self.buses.iter_mut().for_each(|bus| bus.fill([0.0; 8]));
+        self.filters.reset();
         self.set.finish();
+    }
+
+    /// At most [`PART`] frames. All of them are used if no move ends; the number is returned.
+    #[inline(always)]
+    fn part(&mut self, voices: &[[f32; N]], buses: &mut [[f32; 16]]) -> usize {
+        let (count, _) = self.set.stretch(voices.len().min(PART));
+        let buses = &mut buses[..count];
+        self.lines.put(&voices[..count]);
+        // Four voices at a time go onto the buses.
+        for first in (0..N).step_by(4) {
+            for ear in 0..2 {
+                let (mut u, mut later) = ([[0.0f32; PART]; 4], [[0.0f32; PART]; 4]);
+                let (mut from, mut step) = ([Eight::splat(0.0); 4], [Eight::splat(REST); 4]);
+                let side = N.min(4);
+                let mut moving = false;
+                for k in 0..side {
+                    let v = first + k;
+                    let (row, n) = self.lines.row(v);
+                    let (delay, pace) = (self.set.from[9 * ear][v], self.set.step[9 * ear][v]);
+                    let eight = |delay| weights(&self.kernel, self.longest, delay, f32::mul_add);
+                    let gains = |all: &[[f32; N]; 18]| {
+                        let mut row = [0.0; 8];
+                        for i in 0..8 {
+                            row[i] = all[9 * ear + 1 + i][v];
+                        }
+                        Eight::load(&row)
+                    };
+                    from[k] = gains(&self.set.from);
+                    let u = &mut u[k][..count];
+                    if self.set.moves(v) {
+                        let done = self.set.done[v];
+                        read_moving(row, n, done, pace.abs() <= SLOW, |m| eight(m.mul_add(pace, delay)), u);
+                        for (n, (later, u)) in later[k].iter_mut().zip(u).enumerate() {
+                            *later = (done + n as u32 + 1) as f32 * *u;
+                        }
+                        step[k] = gains(&self.set.step);
+                        moving = true;
+                    } else {
+                        read_still(row, n, eight(delay), u);
+                    }
+                }
+                for (n, bus) in buses.iter_mut().enumerate() {
+                    let bus = &mut bus[8 * ear..][..8];
+                    let mut sum = Eight::load(bus);
+                    for k in 0..side {
+                        sum = from[k].fused(Eight::splat(u[k][n]), sum);
+                        if moving {
+                            sum = step[k].fused(Eight::splat(later[k][n]), sum);
+                        }
+                    }
+                    sum.store(bus);
+                }
+            }
+        }
+        self.set.go_on(count);
+        self.lines.go_on(count);
+        count
+    }
+}
+
+impl EarFilters {
+    /// The rate and the model must be those of the [`Ears`]. This allocates the filters and their past.
+    pub fn new(rate: f64, model: Model) -> Self {
+        let (table, stretch) = model.at(rate);
+        let taps: Arc<[[f32; 8]]> = Self::filters(table, stretch).into();
+        let past = vec![[0.0; 16]; taps.len() - 1 + 4 * PART];
+        EarFilters { at: taps.len() - 1, taps, past }
+    }
+
+    /// The filters at another sample rate: read between their samples, with all that has no place at a lower rate taken away.
+    fn filters(table: &Table, stretch: f64) -> Vec<[f32; 8]> {
+        let one = |t: usize, i: usize| f64::from(table.filters[8 * t + i]) / 32767.0;
+        if stretch == 1.0 {
+            return (0..TAPS).map(|t| core::array::from_fn(|i| one(t, i) as f32)).collect();
+        }
+        // Four samples more on both sides keep what the reading spreads; they make all voices later by the same time.
+        let narrow = if stretch < 1.0 { stretch } else { 1.0 };
+        let count = ((TAPS + 8) as f64 * stretch) as usize + 1;
+        let tap = |n: usize, i: usize| {
+            let place = n as f64 / stretch - 4.0;
+            (0..TAPS).map(|t| one(t, i) * windowed(t as f64 - place, 4.0 / narrow, narrow)).sum::<f64>() * narrow / stretch
+        };
+        (0..count).map(|n| core::array::from_fn(|i| tap(n, i) as f32)).collect()
+    }
+
+    /// Adds what the listener hears to the sum.
+    ///
+    /// # Panics
+    /// If the two are not of the same length.
+    pub fn add(&mut self, buses: &[[f32; 16]], sum: &mut [[f32; 2]]) {
+        assert_eq!(buses.len(), sum.len(), "the buses and the sum are not of the same length");
+        run(Filter(self, buses, sum));
+    }
+
+    /// The same bits as [`add`](EarFilters::add), from the formulas line by line.
+    ///
+    /// # Panics
+    /// If the two are not of the same length.
+    pub fn add_plain(&mut self, buses: &[[f32; 16]], sum: &mut [[f32; 2]]) {
+        assert_eq!(buses.len(), sum.len(), "the buses and the sum are not of the same length");
+        for (bus, sum) in buses.iter().zip(sum) {
+            self.room(1)[0] = *bus;
+            for (ear, sum) in sum.iter_mut().enumerate() {
+                let mut s = [0.0; 8];
+                for (t, f) in self.taps.iter().enumerate() {
+                    for i in 0..8 {
+                        s[i] = fused(f[i], self.past[self.at - t][8 * ear + i], s[i]);
+                    }
+                }
+                *sum += ((s[0] + s[4]) + (s[1] + s[5])) + ((s[2] + s[6]) + (s[3] + s[7]));
+            }
+            self.at += 1;
+        }
+    }
+
+    /// Forgets the sound so far, as if new.
+    pub fn reset(&mut self) {
+        self.past.fill([0.0; 16]);
+        self.at = self.taps.len() - 1;
+    }
+
+    /// The places of the next `count` frames, at most [`PART`].
+    #[inline(always)]
+    fn room(&mut self, count: usize) -> &mut [[f32; 16]] {
+        if self.at + count > self.past.len() {
+            let keep = self.taps.len() - 1;
+            self.past.copy_within(self.at - keep..self.at, 0);
+            self.at = keep;
+        }
+        &mut self.past[self.at..][..count]
+    }
+
+    /// The frames that lie in the room go through the filters.
+    #[inline(always)]
+    fn part(&mut self, sum: &mut [[f32; 2]]) {
+        let frames = &self.past[self.at + 1 - self.taps.len()..];
+        let (fours, rest) = sum.as_chunks_mut::<4>();
+        let done = 4 * fours.len();
+        for (n, four) in fours.iter_mut().enumerate() {
+            filtered::<4>(&self.taps, &frames[4 * n..], four);
+        }
+        for (n, sum) in rest.iter_mut().enumerate() {
+            filtered::<1>(&self.taps, &frames[done + n..], core::array::from_mut(sum));
+        }
+        self.at += sum.len();
+    }
+}
+
+type Eight = [F4; 2];
+
+/// `K` outputs side by side for both ears, so that none waits for its own sum. `frames` begins with the oldest one that the first output needs.
+#[inline(always)]
+fn filtered<const K: usize>(taps: &[[f32; 8]], frames: &[[f32; 16]], out: &mut [[f32; 2]; K]) {
+    let mut s = [[Eight::splat(0.0); 2]; K];
+    // From the newest frame back: the window for all K outputs goes one frame down for each tap.
+    for (f, frames) in taps.iter().zip(frames[..taps.len() - 1 + K].windows(K).rev()) {
+        let f = Eight::load(f);
+        for k in 0..K {
+            for ear in 0..2 {
+                s[k][ear] = f.fused(Eight::load(&frames[k][8 * ear..][..8]), s[k][ear]);
+            }
+        }
+    }
+    for (s, out) in s.as_chunks::<2>().0.iter().zip(out.as_chunks_mut::<2>().0) {
+        let mut y = [0.0; 4];
+        sums([s[0][0][0].add(s[0][0][1]), s[0][1][0].add(s[0][1][1]), s[1][0][0].add(s[1][0][1]), s[1][1][0].add(s[1][1][1])]).store(&mut y);
+        for (out, y) in out.as_flattened_mut().iter_mut().zip(y) {
+            *out += y;
+        }
+    }
+    if K == 1 {
+        for ear in 0..2 {
+            let mut r = [0.0; 4];
+            s[0][ear][0].add(s[0][ear][1]).store(&mut r);
+            out[0][ear] += (r[0] + r[1]) + (r[2] + r[3]);
+        }
     }
 }
 
 struct Add<'a, const N: usize>(&'a mut Ears<N>, &'a [[f32; N]], &'a mut [[f32; 2]]);
-
-type Eight = [F4; 2];
-
-/// The sum of the eight filters for `K` outputs side by side, so that none waits for its own sum. `buses` begins with the oldest frame that the first one needs.
-#[inline(always)]
-fn filtered<const K: usize>(filters: &[[f32; 8]], buses: &[[f32; 8]]) -> [f32; K] {
-    let mut s = [Eight::splat(0.0); K];
-    // From the newest frame back: the window for all K outputs goes one frame down for each tap.
-    for (f, frames) in filters.iter().zip(buses[..filters.len() - 1 + K].windows(K).rev()) {
-        let f = Eight::load(f);
-        for k in 0..K {
-            s[k] = f.fused(Eight::load(&frames[k]), s[k]);
-        }
-    }
-    s.map(|s| s.sum())
-}
+struct ToBuses<'a, const N: usize>(&'a mut Ears<N>, &'a [[f32; N]], &'a mut [[f32; 16]]);
+struct Filter<'a>(&'a mut EarFilters, &'a [[f32; 16]], &'a mut [[f32; 2]]);
 
 impl<const N: usize> Work for Add<'_, N>
 where
@@ -247,64 +444,48 @@ where
 {
     #[inline(always)]
     fn fast(self) {
-        let Add(Ears { kernel, filters, lines, longest, buses, set, .. }, mut from, mut to) = self;
-        let past = filters.len() - 1;
+        let Add(ears, mut from, mut to) = self;
         while !from.is_empty() {
-            let (count, moving) = set.stretch(from.len().min(PART));
-            let (now, sum);
-            (now, from) = from.split_at(count);
+            let mut buses = [[0.0; 16]; PART];
+            let count = ears.part(from, &mut buses);
+            ears.filters.room(count).copy_from_slice(&buses[..count]);
+            let sum;
             (sum, to) = to.split_at_mut(count);
-            for v in 0..N {
-                now.iter().enumerate().for_each(|(n, frame)| lines.put(v, n, frame[v]));
-            }
-            for (ear, buses) in buses.iter_mut().enumerate() {
-                let bus = &mut buses[past..][..count];
-                bus.fill([0.0; 8]);
-                for v in 0..N {
-                    let mut delay = set.now[9 * ear][v];
-                    let row = |from: &[[f32; N]; 18]| Eight::load(&core::array::from_fn::<f32, 8, _>(|i| from[9 * ear + 1 + i][v]));
-                    let mut gains = row(&set.now);
-                    if moving {
-                        let (step, steps) = (set.step[9 * ear][v], row(&set.step));
-                        for (n, bus) in bus.iter_mut().enumerate() {
-                            delay += step;
-                            gains = gains.add(steps);
-                            let (whole, r) = weights(kernel, *longest, delay, f32::mul_add);
-                            let x = lines.last::<8>(v, n, whole);
-                            let u = (0..8).fold(0.0, |u, k| r[7 - k].mul_add(x[k], u));
-                            gains.fused(Eight::splat(u), Eight::load(bus)).store(bus);
-                        }
-                        set.now[9 * ear][v] = delay;
-                        let mut end = [0.0; 8];
-                        gains.store(&mut end);
-                        (0..8).for_each(|i| set.now[9 * ear + 1 + i][v] = end[i]);
-                        continue;
-                    }
-                    let (whole, r) = weights(kernel, *longest, delay, f32::mul_add);
-                    let x = lines.row::<8>(v, count, whole);
-                    for (n, four) in bus.chunks_mut(4).enumerate() {
-                        // Up to three places behind the end are read and not used.
-                        let x = &x[4 * n..][..11];
-                        let u = (0..8).fold(F4::splat(0.0), |u, k| F4::splat(r[7 - k]).fused(F4::load(&x[k..][..4]), u));
-                        let mut each = [0.0; 4];
-                        u.store(&mut each);
-                        for (bus, u) in four.iter_mut().zip(each) {
-                            gains.fused(Eight::splat(u), Eight::load(bus)).store(bus);
-                        }
-                    }
-                }
-                let (fours, rest) = sum.as_chunks_mut::<4>();
-                let done = 4 * fours.len();
-                for (n, four) in fours.iter_mut().enumerate() {
-                    let y = filtered::<4>(filters, &buses[4 * n..]);
-                    four.iter_mut().zip(y).for_each(|(sum, y)| sum[ear] += y);
-                }
-                for (n, sum) in rest.iter_mut().enumerate() {
-                    sum[ear] += filtered::<1>(filters, &buses[done + n..])[0];
-                }
-                buses.copy_within(count..count + past, 0);
-            }
-            lines.go_on(count);
+            ears.filters.part(sum);
+            from = &from[count..];
+        }
+    }
+
+    fn plain(self) {
+        self.0.add_plain(self.1, self.2);
+    }
+}
+
+impl<const N: usize> Work for ToBuses<'_, N>
+where
+    Voices: Width<N>,
+{
+    #[inline(always)]
+    fn fast(self) {
+        let ToBuses(ears, mut from, mut to) = self;
+        while !from.is_empty() {
+            let count = ears.part(from, to);
+            (from, to) = (&from[count..], &mut to[count..]);
+        }
+    }
+
+    fn plain(self) {
+        self.0.add_to_buses_plain(self.1, self.2);
+    }
+}
+
+impl Work for Filter<'_> {
+    #[inline(always)]
+    fn fast(self) {
+        let Filter(filters, buses, sum) = self;
+        for (buses, sum) in buses.chunks(PART).zip(sum.chunks_mut(PART)) {
+            filters.room(buses.len()).copy_from_slice(buses);
+            filters.part(sum);
         }
     }
 

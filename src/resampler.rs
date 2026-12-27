@@ -3,8 +3,8 @@
 
 use crate::delay::between;
 use crate::design::limited;
-use crate::kernel::Kernel;
-use crate::lanes::{fused, run, transpose, Lanes, Voices, Width, Work, F4};
+use crate::kernel::{Kernel, Weights};
+use crate::lanes::{fused, run, sums, transpose, unzip, Lanes, Voices, Width, Work, F2, F4};
 use std::sync::Arc;
 
 /// How much a [`Resampler`] looks at for each output. The levels hold for speeds up to the one given to [`Resampler::new`], and the frequencies for an
@@ -69,7 +69,7 @@ pub enum Quality {
 /// row = place >> (32 - s);  t = ((place << s) mod 2^32 >> 8) / 2^24
 /// w[k] = fused(R[row+1][k] - R[row][k], t, R[row][k])
 /// sum[k mod 8] = fused(w[k], x[k], sum[k mod 8])        from 0, for k = 0, 1, ... T-1
-/// y = ((sum0 + sum4) + (sum2 + sum6)) + ((sum1 + sum5) + (sum3 + sum7))
+/// y = ((sum0 + sum4) + (sum1 + sum5)) + ((sum2 + sum6) + (sum3 + sum7))
 /// place = place + speed
 /// ```
 ///
@@ -87,7 +87,7 @@ pub enum Quality {
 pub struct Resampler<const N: usize> {
     kind: Kind,
     taps: usize,
-    /// For each voice the last samples taken, oldest first.
+    /// For each voice the last samples taken, oldest first. Behind them is room for the windows that begin in there and end in the new sound.
     past: Vec<f32>,
     walk: [Walk; N],
 }
@@ -137,7 +137,7 @@ const MOST: usize = 512;
 const ONE: f64 = 4_294_967_296.0;
 
 /// Where a voice is and how fast it goes, in 1 / 2^32 of a sample.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Walk {
     /// From the last sample taken to the place of the next output, less half of the filter.
     place: u64,
@@ -189,13 +189,13 @@ where
         let (kind, taps) = match quality {
             Quality::Linear => (Kind::Linear, 2),
             Quality::Cubic => (Kind::Cubic, 4),
-            Quality::Quick => table(8, 7, 0.9, 4.0),
-            Quality::Good => table(24, 8, 0.94, 7.0),
-            Quality::Fine => table(64, 10, 0.95, 9.0),
+            Quality::Quick => table(8, 6, 0.9, 4.0),
+            Quality::Good => table(24, 7, 0.94, 7.0),
+            Quality::Fine => table(64, 9, 0.95, 9.0),
         };
         let speed = steps(speed);
         let walk = Walk { place: Self::start(taps), speed, add: 0, target: speed, left: 0 };
-        Resampler { kind, taps, past: vec![0.0; N * taps], walk: [walk; N] }
+        Resampler { kind, taps, past: vec![0.0; (N + 2 * SIDE) * taps], walk: [walk; N] }
     }
 
     fn start(taps: usize) -> u64 {
@@ -300,10 +300,10 @@ where
                         let (rows, t) = kernel.at(place);
                         let mut sum = [0.0; 8];
                         for k in 0..taps {
-                            let w = fused(rows[taps + k] - rows[k], t, rows[k]);
-                            sum[k % 8] = fused(w, x[k], sum[k % 8]);
+                            let (low, high) = (rows[k / 8].0[k % 8], rows[(taps + k) / 8].0[k % 8]);
+                            sum[k % 8] = fused(fused(high - low, t, low), x[k], sum[k % 8]);
                         }
-                        ((sum[0] + sum[4]) + (sum[2] + sum[6])) + ((sum[1] + sum[5]) + (sum[3] + sum[7]))
+                        ((sum[0] + sum[4]) + (sum[1] + sum[5])) + ((sum[2] + sum[6]) + (sum[3] + sum[7]))
                     }
                 };
                 self.walk[v].step();
@@ -328,86 +328,362 @@ pub(crate) fn part(place: u32) -> f32 {
 
 struct Run<'a, const N: usize>(&'a mut Resampler<N>, &'a [Looped<'a>; N], &'a mut [usize; N], &'a mut [[f32; N]]);
 
+/// Voices that are done side by side, and the outputs of one go.
+const SIDE: usize = 4;
+const PART: usize = 128;
+
+/// What follows a sound that ends, again and again.
+static SILENCE: [f32; 1024] = [0.0; 1024];
+
 /// The samples of one voice in the order in which they are taken, cut into pieces that lie in one row in memory.
 struct Reader<'a> {
     sound: &'a Looped<'a>,
-    taps: usize,
     piece: &'a [f32],
-    /// Where the piece begins in the sound.
+    /// Where the piece begins in the sound, and whether the loop follows it.
     from: usize,
     again: bool,
     /// Samples taken of this piece.
     taken: usize,
-    /// The last samples before the piece and the first ones of it, for the windows that begin before it.
-    early: [f32; 2 * MOST],
-    late: [f32; MOST],
+    /// The last samples before the piece and then the first ones of it, for the windows that begin before it.
+    early: &'a mut [f32],
 }
 
 impl<'a> Reader<'a> {
     #[inline(always)]
-    fn new(sound: &'a Looped<'a>, at: usize, past: &[f32]) -> Self {
+    fn new(sound: &'a Looped<'a>, at: usize, past: &[f32], early: &'a mut [f32]) -> Self {
         let (piece, from, again) = sound.piece(at);
-        let mut new = Reader { sound, taps: past.len(), piece, from, again, taken: 0, early: [0.0; 2 * MOST], late: [0.0; MOST] };
-        new.early[..past.len()].copy_from_slice(past);
-        new.begin();
+        early[..past.len()].copy_from_slice(past);
+        let mut new = Reader { sound, piece, from, again, taken: 0, early };
+        new.begin(past.len());
         new
     }
 
     #[inline(always)]
-    fn begin(&mut self) {
-        let early = &mut self.early[self.taps..][..self.taps];
-        let there = self.piece.len().min(early.len());
-        early[..there].copy_from_slice(&self.piece[..there]);
-        early[there..].fill(0.0);
+    fn begin(&mut self, taps: usize) {
+        let there = self.piece.len().min(taps);
+        self.early[taps..][..there].copy_from_slice(&self.piece[..there]);
     }
 
-    /// The next piece, which is the loop from its start.
+    /// The next piece: the loop from its start, or silence.
     #[inline(never)]
-    fn next(&mut self) {
-        let (taps, length) = (self.taps, self.piece.len());
+    fn next(&mut self, taps: usize) {
+        let length = self.piece.len();
         if length <= taps {
             self.early.copy_within(length..length + taps, 0);
         } else {
             self.early[..taps].copy_from_slice(&self.piece[length - taps..]);
         }
         self.taken -= length;
-        (self.piece, self.from, self.again) = self.sound.piece(self.sound.start);
-        self.begin();
+        (self.piece, self.from, self.again) = if self.again { self.sound.piece(self.sound.start) } else { (&SILENCE[..], self.sound.sound.len(), false) };
+        self.begin(taps);
     }
 
-    /// Silence behind the end.
-    #[inline(never)]
-    fn end(&mut self) -> &[f32] {
-        let late = &mut self.late[..self.taps];
-        let from = self.piece.get(self.taken - late.len()..).unwrap_or(&[]);
-        late[..from.len()].copy_from_slice(from);
-        late[from.len()..].fill(0.0);
-        late
-    }
-
-    /// Takes `due` samples and gives the last ones, oldest first.
+    /// Takes `due` samples.
     #[inline(always)]
-    fn take(&mut self, due: usize) -> &[f32] {
+    fn take(&mut self, due: usize, taps: usize) {
         self.taken += due;
-        while self.again && self.taken > self.piece.len() {
-            self.next();
+        while self.taken > self.piece.len() {
+            self.next(taps);
         }
-        if self.taken <= self.taps {
-            &self.early[self.taken..][..self.taps]
-        } else if self.taken <= self.piece.len() {
-            &self.piece[self.taken - self.taps..][..self.taps]
+    }
+
+    /// The last samples taken, oldest first, and as many of those that come as lie in one row with them; the second value tells how many.
+    #[inline(always)]
+    fn window(&self, taps: usize) -> (&[f32], usize) {
+        if self.taken < taps {
+            let more = self.piece.len().min(taps) - self.taken;
+            (&self.early[self.taken..][..taps + more], more)
         } else {
-            self.end()
+            (&self.piece[self.taken - taps..], self.piece.len() - self.taken)
         }
     }
 
     /// Where the next call goes on.
     #[inline(always)]
     fn at(&self, before: usize) -> usize {
+        let end = self.sound.sound.len();
         if self.taken == 0 {
-            before.min(self.sound.sound.len())
+            before.min(end)
         } else {
-            (self.from + self.taken).min(self.sound.sound.len())
+            (self.from + self.taken).min(end)
+        }
+    }
+}
+
+/// Some outputs for which every voice finds all samples in one row.
+#[derive(Clone, Copy)]
+struct Stride {
+    place: u64,
+    speed: u64,
+    add: i64,
+}
+
+impl Stride {
+    /// The first sample of the window, and the place behind the point. Goes on by one output.
+    #[inline(always)]
+    fn next<const MOVING: bool>(&mut self) -> (usize, u32) {
+        let place = self.place;
+        if MOVING {
+            self.speed = self.speed.wrapping_add_signed(self.add);
+        }
+        self.place += self.speed;
+        ((place >> 32) as usize, place as u32)
+    }
+}
+
+#[inline(always)]
+fn window(x: &[f32], first: usize, taps: usize) -> &[[f32; 8]] {
+    x[first..][..taps].as_chunks::<8>().0
+}
+
+type Eight = [F4; 2];
+
+/// Weights `8 g ... 8 g + 7` for a place between two rows.
+#[inline(always)]
+fn weights(rows: &[Weights], taps: usize, g: usize, t: Eight) -> Eight {
+    let (low, high) = (Eight::load(&rows[g].0), Eight::load(&rows[taps / 8 + g].0));
+    high.sub(low).fused(t, low)
+}
+
+/// Four outputs of one voice at once, or one: the filters of `K` outputs run side by side.
+#[inline(always)]
+fn outputs<const K: usize, const MOVING: bool, const SAME: bool>(kernel: &Kernel, taps: usize, x: &[f32], stride: &mut Stride) -> [F4; K] {
+    // Loops and not `map`, whose closures the compiler does not always put in line.
+    let (mut windows, mut rows) = ([&[][..]; K], [(&[][..], Eight::splat(0.0)); K]);
+    for k in 0..K {
+        let (first, place) = stride.next::<MOVING>();
+        windows[k] = window(x, first, taps);
+        if k == 0 || !SAME {
+            let (row, t) = kernel.at(place);
+            rows[k] = (&row[..taps / 4], Eight::splat(t));
+        }
+    }
+    let mut sum = [Eight::splat(0.0); K];
+    for g in 0..taps / 8 {
+        for k in 0..K {
+            // With a whole speed all outputs have the weights of the first one.
+            let (row, t) = rows[if SAME { 0 } else { k }];
+            sum[k] = weights(row, taps, g, t).fused(Eight::load(&windows[k][g]), sum[k]);
+        }
+    }
+    let mut halves = [F4::splat(0.0); K];
+    for k in 0..K {
+        halves[k] = sum[k][0].add(sum[k][1]);
+    }
+    halves
+}
+
+/// One voice through the table.
+#[inline(always)]
+fn alone<const MOVING: bool, const SAME: bool>(kernel: &Kernel, taps: usize, x: &[f32], stride: &mut Stride, out: &mut [f32]) {
+    let (fours, rest) = out.as_chunks_mut::<4>();
+    for four in fours {
+        sums(outputs::<4, MOVING, SAME>(kernel, taps, x, stride)).store(four);
+    }
+    for y in rest {
+        *y = one(outputs::<1, MOVING, false>(kernel, taps, x, stride)[0]);
+    }
+}
+
+/// `(r[0] + r[1]) + (r[2] + r[3])`.
+#[inline(always)]
+fn one(row: F4) -> f32 {
+    let mut r = [0.0; 4];
+    row.store(&mut r);
+    (r[0] + r[1]) + (r[2] + r[3])
+}
+
+/// `V` voices at the same place and speed share the weights, and come out as frames.
+#[inline(always)]
+fn together<const V: usize, const MOVING: bool>(kernel: &Kernel, taps: usize, x: [&[f32]; V], stride: &mut Stride, out: &mut [f32]) {
+    for frame in out.as_chunks_mut::<V>().0 {
+        let (first, place) = stride.next::<MOVING>();
+        let mut windows = [&[][..]; V];
+        for v in 0..V {
+            windows[v] = window(x[v], first, taps);
+        }
+        let (rows, t) = kernel.at(place);
+        let (rows, t) = (&rows[..taps / 4], Eight::splat(t));
+        let mut sum = [Eight::splat(0.0); V];
+        for g in 0..taps / 8 {
+            let w = weights(rows, taps, g, t);
+            for v in 0..V {
+                sum[v] = w.fused(Eight::load(&windows[v][g]), sum[v]);
+            }
+        }
+        // At most four voices; the rest of the rows is left empty.
+        let mut halves = [F4::splat(0.0); 4];
+        for v in 0..V {
+            halves[v] = sum[v][0].add(sum[v][1]);
+        }
+        let mut y = [0.0; 4];
+        sums(halves).store(&mut y);
+        frame.copy_from_slice(&y[..V]);
+    }
+}
+
+/// One voice in a straight line or a curve through its last two or four samples.
+#[inline(always)]
+fn drawn<const MOVING: bool>(cubic: bool, x: &[f32], stride: &mut Stride, out: &mut [f32]) {
+    for out in out.chunks_mut(4) {
+        let (mut first, mut t) = ([0; 4], [0.0; 4]);
+        for k in 0..out.len() {
+            let place;
+            (first[k], place) = stride.next::<MOVING>();
+            t[k] = part(place);
+        }
+        let t = F4::load(&t);
+        let y = if cubic {
+            let mut rows = [F4::splat(0.0); 4];
+            for k in 0..4 {
+                rows[k] = F4::load(&x[first[k]..][..4]);
+            }
+            let [a, b, c, d] = transpose(rows);
+            between([d, c, b, a], t)
+        } else {
+            let mut pairs = [F2::splat(0.0); 4];
+            for k in 0..4 {
+                pairs[k] = F2::load(&x[first[k]..][..2]);
+            }
+            let [a, b] = unzip(pairs);
+            t.fused(b.sub(a), a)
+        };
+        if let [a, b, c, d] = out {
+            let mut four = [0.0; 4];
+            y.store(&mut four);
+            [*a, *b, *c, *d] = four;
+        } else {
+            let mut four = [0.0; 4];
+            y.store(&mut four);
+            out.copy_from_slice(&four[..out.len()]);
+        }
+    }
+}
+
+/// One voice, or `V` voices with the same place and speed as frames.
+#[inline(always)]
+fn play<const V: usize>(kind: &Kind, taps: usize, readers: &mut [Reader; V], walk: &mut Walk, out: &mut [f32]) {
+    let (mut done, count) = (0, out.len() / V);
+    while done < count {
+        let due = walk.due();
+        readers.iter_mut().for_each(|reader| reader.take(due, taps));
+        if walk.left == 1 {
+            (walk.speed, walk.left) = (walk.target, 0);
+        }
+        // How many outputs find their samples in one row, if all went as fast as the fastest.
+        let windows = readers.each_ref().map(|reader| reader.window(taps));
+        let room = windows.iter().fold(usize::MAX, |room, (_, more)| room.min(*more)).min(1 << 30) as u64;
+        let mut stride = Stride { place: walk.place, speed: walk.speed, add: walk.add };
+        let mut now = count - done;
+        let mut fastest = walk.speed;
+        if walk.left > 0 {
+            now = now.min(walk.left as usize - 1);
+            fastest = fastest.max(walk.speed.wrapping_add_signed(walk.add * now as i64));
+        }
+        let ahead = ((room + 1) << 32) - 1 - walk.place;
+        if (now as u64 - 1).saturating_mul(fastest) > ahead {
+            now = (ahead / fastest) as usize + 1;
+        }
+        let x = windows.map(|(x, _)| x);
+        let out = &mut out[V * done..][..V * now];
+        match (kind, walk.left > 0) {
+            (Kind::Table(kernel), moving) if V > 1 => {
+                if moving {
+                    together::<V, true>(kernel, taps, x, &mut stride, out);
+                } else {
+                    together::<V, false>(kernel, taps, x, &mut stride, out);
+                }
+            }
+            (Kind::Table(kernel), moving) => {
+                let same = walk.speed as u32 == 0;
+                match (taps, moving, same) {
+                    (8, true, _) => alone::<true, false>(kernel, 8, x[0], &mut stride, out),
+                    (8, false, false) => alone::<false, false>(kernel, 8, x[0], &mut stride, out),
+                    (24, false, false) => alone::<false, false>(kernel, 24, x[0], &mut stride, out),
+                    (_, true, _) => alone::<true, false>(kernel, taps, x[0], &mut stride, out),
+                    (_, false, false) => alone::<false, false>(kernel, taps, x[0], &mut stride, out),
+                    (_, false, true) => alone::<false, true>(kernel, taps, x[0], &mut stride, out),
+                }
+            }
+            (kind, moving) => {
+                let cubic = matches!(kind, Kind::Cubic);
+                match (cubic, moving) {
+                    (true, true) => drawn::<true>(true, x[0], &mut stride, out),
+                    (true, false) => drawn::<false>(true, x[0], &mut stride, out),
+                    (false, true) => drawn::<true>(false, x[0], &mut stride, out),
+                    (false, false) => drawn::<false>(false, x[0], &mut stride, out),
+                }
+            }
+        }
+        if walk.left > 0 {
+            walk.left -= now as u32;
+        }
+        // The samples up to the last output are taken, those for the next one are due.
+        let taken = (stride.place - stride.speed) >> 32;
+        readers.iter_mut().for_each(|reader| reader.taken += taken as usize);
+        (walk.place, walk.speed) = (stride.place - (taken << 32), stride.speed);
+        done += now;
+    }
+}
+
+impl<const N: usize> Run<'_, N>
+where
+    Voices: Width<N>,
+{
+    /// The voices from `first` on, `V` of them.
+    #[inline(always)]
+    fn voices<const V: usize>(&mut self, first: usize) {
+        let Run(Resampler { kind, taps, past, walk }, sounds, at, output) = self;
+        let taps = *taps;
+        let (past, room) = past.split_at_mut(N * taps);
+        let mut room = room.chunks_exact_mut(2 * taps);
+        let mut readers: [Reader; V] = core::array::from_fn(|k| {
+            let v = first + k;
+            Reader::new(&sounds[v], at[v], &past[v * taps..][..taps], room.next().unwrap_or_default())
+        });
+        let walk = &mut walk[first..][..V];
+        let mut out = [[0.0f32; PART]; SIDE];
+        for frames in output.chunks_mut(PART) {
+            if V > 1 && matches!(kind, Kind::Table(_)) && walk.iter().all(|other| *other == walk[0]) {
+                let out = &mut out.as_flattened_mut()[..V * frames.len()];
+                play::<V>(kind, taps, &mut readers, &mut walk[0], out);
+                (1..V).for_each(|k| walk[k] = walk[0]);
+                for (frame, out) in frames.iter_mut().zip(out.as_chunks::<V>().0) {
+                    frame[first..][..V].copy_from_slice(out);
+                }
+            } else {
+                for ((reader, walk), out) in readers.iter_mut().zip(walk.iter_mut()).zip(&mut out) {
+                    play::<1>(kind, taps, core::array::from_mut(reader), walk, &mut out[..frames.len()]);
+                }
+                put::<V, N>(&out, frames, first);
+            }
+        }
+        for (k, reader) in readers.iter().enumerate() {
+            let v = first + k;
+            past[v * taps..][..taps].copy_from_slice(&reader.window(taps).0[..taps]);
+            at[v] = reader.at(at[v]);
+        }
+    }
+}
+
+/// Rows of voices into frames.
+#[inline(always)]
+fn put<const V: usize, const N: usize>(rows: &[[f32; PART]; SIDE], frames: &mut [[f32; N]], first: usize) {
+    let count = frames.len();
+    let mut done = 0;
+    if V == 4 {
+        let (fours, _) = frames.as_chunks_mut::<4>();
+        done = 4 * fours.len();
+        for (n, four) in fours.iter_mut().enumerate() {
+            let columns = transpose(core::array::from_fn(|v| F4::load(&rows[v][4 * n..])));
+            for (frame, column) in four.iter_mut().zip(columns) {
+                column.store(&mut frame[first..]);
+            }
+        }
+    }
+    for n in done..count {
+        for v in 0..V {
+            frames[n][first + v] = rows[v][n];
         }
     }
 }
@@ -417,52 +693,11 @@ where
     Voices: Width<N>,
 {
     #[inline(always)]
-    fn fast(self) {
-        let Run(Resampler { kind, taps, past, walk }, sounds, at, output) = self;
-        let taps = *taps;
-        for v in 0..N {
-            let past = &mut past[v * taps..][..taps];
-            let (mut reader, mut now) = (Reader::new(&sounds[v], at[v], past), walk[v]);
-            match kind {
-                Kind::Linear => {
-                    for frame in output.iter_mut() {
-                        let x = reader.take(now.due());
-                        frame[v] = part(now.place as u32).mul_add(x[1] - x[0], x[0]);
-                        now.step();
-                    }
-                }
-                Kind::Cubic => {
-                    // Four outputs at once.
-                    for four in output.chunks_mut(4) {
-                        let (mut x, mut t) = ([F4::splat(0.0); 4], [0.0; 4]);
-                        for k in 0..four.len() {
-                            x[k] = F4::load(reader.take(now.due()));
-                            t[k] = part(now.place as u32);
-                            now.step();
-                        }
-                        let ([a, b, c, d], mut y) = (transpose(x), [0.0; 4]);
-                        between([d, c, b, a], F4::load(&t)).store(&mut y);
-                        four.iter_mut().zip(y).for_each(|(frame, y)| frame[v] = y);
-                    }
-                }
-                Kind::Table(kernel) => {
-                    for frame in output.iter_mut() {
-                        let x = reader.take(now.due());
-                        let (rows, t) = kernel.at(now.place as u32);
-                        let (low, high) = rows.split_at(taps);
-                        let (t, mut sum) = (<[F4; 2]>::splat(t), <[F4; 2]>::splat(0.0));
-                        for ((x, low), high) in x.as_chunks::<8>().0.iter().zip(low.as_chunks::<8>().0).zip(high.as_chunks::<8>().0) {
-                            let (low, high) = (<[F4; 2]>::load(low), <[F4; 2]>::load(high));
-                            sum = high.sub(low).fused(t, low).fused(<[F4; 2]>::load(x), sum);
-                        }
-                        frame[v] = sum.sum();
-                        now.step();
-                    }
-                }
-            }
-            past.copy_from_slice(reader.take(0));
-            at[v] = reader.at(at[v]);
-            walk[v] = now;
+    fn fast(mut self) {
+        match N {
+            1 => self.voices::<1>(0),
+            2 => self.voices::<2>(0),
+            _ => (0..N).step_by(SIDE).for_each(|first| self.voices::<SIDE>(first)),
         }
     }
 

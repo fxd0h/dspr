@@ -104,7 +104,7 @@ pub use comb::Comb;
 pub use compressor::{Compressor, CompressorSettings};
 pub use curve::{Curve, CurveError};
 pub use delay::Delay;
-pub use ears::{Ears, Model};
+pub use ears::{EarFilters, Ears, Model};
 pub use effect::Effect;
 pub use envelope::Envelope;
 pub use gain::{pan, Gain, Matrix, Mixer};
