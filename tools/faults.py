@@ -174,8 +174,8 @@ def run():
 
 
 # copyfile gives the copies a new date. With the old one cargo would keep the last fault of an earlier run in its build.
-for part in ("src", "tests", "examples", "benches", "docs"):
-    shutil.copytree(HERE / part, COPY / part, dirs_exist_ok=True, copy_function=shutil.copyfile)
+for folder in ("src", "tests", "examples", "benches", "docs"):
+    shutil.copytree(HERE / folder, COPY / folder, dirs_exist_ok=True, copy_function=shutil.copyfile)
 for name in ("Cargo.toml", "Cargo.lock", "README.md"):
     shutil.copyfile(HERE / name, COPY / name)
 clean = run()
