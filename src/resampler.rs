@@ -15,7 +15,7 @@ use std::sync::Arc;
 /// | | samples | level at 10, 15, 18 and 20 kHz | what does not belong there, tones up to 15 kHz |
 /// |---|---|---|---|
 /// | `Linear` | 2 | -1.3, -2.9, -4.2, -5.3 dB | 13 dB |
-/// | `Cubic` | 4 | -0.3, -1.3, -2.5, -3.7 dB | 16 dB |
+/// | `Cubic` | 4 | -0.3, -1.2, -2.3, -3.3 dB | 16 dB |
 /// | `Quick` | 8 | 0.0, -0.3, -1.7, -3.7 dB | 48 dB below the tone or less |
 /// | `Good` | 24 | 0.0, 0.0, 0.0, -0.5 dB | 77 dB |
 /// | `Fine` | 64 | 0.0, 0.0, 0.0, 0.0 dB | 100 dB |

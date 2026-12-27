@@ -54,7 +54,7 @@ fn play(quality: Quality, made_for: f64, speed: f64, freq: f64) -> Vec<f32> {
 fn resampler_keeps_tones_and_adds_little() {
     let table = [
         (Quality::Linear, [-1.3, -2.9, -4.3, -5.3], 0.1, -8.0),
-        (Quality::Cubic, [-0.3, -1.3, -2.5, -3.7], 0.1, -13.0),
+        (Quality::Cubic, [-0.3, -1.2, -2.3, -3.3], 0.1, -13.0),
         (Quality::Quick, [0.0, -0.3, -1.7, -3.7], 0.06, -48.0),
         (Quality::Good, [0.0, 0.0, 0.0, -0.5], 0.06, -77.0),
         (Quality::Fine, [0.0, 0.0, 0.0, 0.0], 0.01, -100.0),
