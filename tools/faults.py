@@ -3,7 +3,13 @@
 
 """Shows that the tests can fail: puts one fault at a time into a copy of the library and expects the named tests to fail.
 The sources are not changed; the copy lies in the target folder. Names of files after the
-command limit it to faults in these. A test that no fault makes fail is reported too."""
+command limit it to faults in these. A test that no fault makes fail is reported too.
+
+The work can be shared by several runs side by side. --part I/N does the I-th of N parts of the faults and
+--seen FILE writes down what it saw. --together FILE... reads these notes, and fails unless all parts are there,
+all faults were run and found, and every test was made to fail by one of them."""
+import argparse
+import json
 import os
 import pathlib
 import platform
@@ -136,6 +142,27 @@ if ARM:
     FAULTS += [("block/" + file, old, new, expected) for file, old, new, expected in BLOCK_FAULTS]
 FAULTS = [fault for fault in FAULTS if fault]
 
+options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+options.add_argument("files", nargs="*", help="only the faults in these files of src")
+options.add_argument("--part", default="1/1", help="I/N: the I-th of N parts")
+options.add_argument("--seen", help="write what was run and seen to this file")
+options.add_argument("--together", nargs="+", metavar="FILE", help="judge the notes of all parts")
+options = options.parse_args()
+part, parts = (int(x) for x in options.part.split("/"))
+if not 1 <= part <= parts:
+    sys.exit(f"there is no part {options.part}")
+
+if options.together:
+    notes = [json.loads(pathlib.Path(name).read_text(encoding="utf-8")) for name in options.together]
+    wanted = list(range(1, notes[0]["of"] + 1))
+    if sorted(note["part"] for note in notes) != wanted or any(note["of"] != len(wanted) for note in notes):
+        sys.exit(f"parts {sorted(note['part'] for note in notes)} are here, wanted {wanted}")
+    run_count = sum(note["run"] for note in notes)
+    missed = sum(note["missed"] for note in notes)
+    never = sorted({test for note in notes for test in note["tests"]} - {test for note in notes for test in note["seen"]})
+    print(f"{run_count} of {len(FAULTS)} faults run, {missed} not seen; tests that no fault made fail: {', '.join(never) or 'none'}")
+    sys.exit(bool(missed or never or run_count != len(FAULTS)))
+
 
 def run():
     env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET / "faults" / "target"))
@@ -155,7 +182,7 @@ clean = run()
 if set(clean.values()) != {"ok"}:
     sys.exit(f"a test fails without a fault: {clean}")
 seen, missed = set(), 0
-chosen = [fault for fault in FAULTS if not sys.argv[1:] or fault[0] in sys.argv[1:]]
+chosen = [fault for fault in FAULTS if not options.files or fault[0] in options.files][part - 1 :: parts]
 for file, old, new, expected in chosen:
     text = (HERE / "src" / file).read_text(encoding="utf-8")
     if old not in text:
@@ -169,6 +196,10 @@ for file, old, new, expected in chosen:
     missed += len(not_seen)
     seen |= failed
     print(f"{'NOT SEEN by ' + ', '.join(sorted(not_seen)) if not_seen else 'found'}: {file}: {old.strip()[:70]} ({len(failed)} tests failed)", flush=True)
-never = [] if sys.argv[1:] else sorted(set(clean) - seen)
-print(f"{len(chosen)} faults; tests that no fault made fail: {', '.join(never) or 'none'}")
+if options.seen:
+    note = {"part": part, "of": parts, "run": len(chosen), "missed": missed, "seen": sorted(seen), "tests": sorted(clean)}
+    pathlib.Path(options.seen).write_text(json.dumps(note), encoding="utf-8")
+# Only a run of all faults can say that no fault makes a test fail.
+never = [] if options.files or parts > 1 else sorted(set(clean) - seen)
+print(f"{len(chosen)} faults; tests that no fault made fail: {', '.join(never) or ('not judged here' if options.files or parts > 1 else 'none')}")
 sys.exit(bool(missed or never))

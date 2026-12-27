@@ -28,7 +28,7 @@ in every block size, for a voice alone or beside others. So a test can compare s
 | [`Resampler`](https://docs.rs/dspr/latest/dspr/struct.Resampler.html) | plays each voice at its own speed, which may move: other sample rates, other pitches; loops |
 | [`samples`](https://docs.rs/dspr/latest/dspr/samples/index.html) | from and to whole numbers of 16 and 24 bits |
 | [`space`](https://docs.rs/dspr/latest/dspr/space/index.html) | volume over distance, Doppler effect, and the direction of a sound for a listener who turns |
-| [`Ears`](https://docs.rs/dspr/latest/dspr/struct.Ears.html), [`Head`](https://docs.rs/dspr/latest/dspr/struct.Head.html) | voices around a listener with headphones: with height, front and back, or left and right only |
+| [`Ears`](https://docs.rs/dspr/latest/dspr/struct.Ears.html), [`Head`](https://docs.rs/dspr/latest/dspr/struct.Head.html) | voices around a listener with headphones: with height, front and back, or left and right only; [`EarFilters`](https://docs.rs/dspr/latest/dspr/struct.EarFilters.html) for more than 16 voices |
 | [`Reverb`](https://docs.rs/dspr/latest/dspr/struct.Reverb.html), [`AllPass`](https://docs.rs/dspr/latest/dspr/struct.AllPass.html) | a room for each voice, and the all-pass with a delay that such rooms are made of |
 | [`Delay`](https://docs.rs/dspr/latest/dspr/struct.Delay.html) | delay that may lie between two samples and may move, for vibrato and chorus |
 | [`Comb`](https://docs.rs/dspr/latest/dspr/struct.Comb.html) | feedback comb with any delay, also between two samples |
@@ -302,13 +302,15 @@ Measure on your own machine with `cargo bench --bench times`.
   in the documentation of [`Quality`](https://docs.rs/dspr/latest/dspr/enum.Quality.html).
 - `Ears` uses the measured heads of two dummies. No head fits everybody, and with headphones front, back and height are what listeners mistake most. How
   well it works has been compared with the measurements, not with listeners. `Head` is a ball: it knows left and right only.
+- A voice of `Head` or `Ears` that moves costs more than one that stands, and one whose delay changes by more than 1/128 of a sample from one output
+  to the next costs more again.
 - `samples` rounds to the nearest number and adds no dither. The matrix in C has 1, 2, 4, 6 or 8 outputs.
 - The size of a `Reverb` belongs to all its voices and cannot change while it runs.
 
 ## Checks
 
 `./check.sh` runs the word and format checks, clippy, all tests and the examples. `./check.sh --faults` also puts faults into a copy and expects the tests
-to find each of them. GitHub runs the tests on macOS, Linux and Windows.
+to find each of them. GitHub runs the tests on macOS, Linux and Windows, and the planted faults on Linux ARM64 in parts side by side.
 
 ## Where it comes from
 
