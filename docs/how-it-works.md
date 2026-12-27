@@ -25,8 +25,21 @@ A filter cannot do four samples of one sound at once, because each output needs 
 steps, but it has to wait. Other voices do not depend on this output, so they fill the wait: a vector holds one sample of each of four
 voices, and two or four vectors go side by side.
 
-The comb is different. Its output needs a sample that is one delay old, so with a delay of 4 or more it does four samples of one voice at once,
-and each voice may have a delay of its own.
+The comb and the delay are different. The comb's output needs a sample that is one delay old, so with a delay of 4 or more it does four
+samples of one voice at once, and each voice may have a delay of its own. A delay that stands still does the same with any length.
+
+## Settings that move
+
+`Svf`, `Gain`, `Delay` and `Mixer` move each setting in a straight line: every sample adds the same step, and the last one takes the target
+itself, so no error is left. The state-variable filter moves the numbers `g` and `k` of its formula and computes the rest from them for every
+sample. That keeps it stable at each point of the way, which a biquad with moving coefficients need not be.
+
+## The limiter
+
+It delays the sound by L - 1 samples. For each sample it knows how far it must go down, takes the smallest such gain of the last L samples, and then
+the mean of the last L of those. The mean moves in a straight line toward a peak and arrives with it. Smallest and mean are each
+kept as two halves, one for the block of L samples that is under way and one for the block before, so the work for a sample does not grow
+with L, and rounding errors cannot pile up.
 
 ## Why the bits are the same
 
@@ -48,6 +61,10 @@ What stays open: the bits of a result that is not a number, and threads that are
   input, memory and settings; in blocks of 0 to 4,096 frames, whole and cut at random.
 - Each voice beside others against the same voice alone, and frames against one buffer for each voice.
 - The levels of all filter designs against the analogue filters that they stand for.
+- The curve of the compressor against the formula of its paper, the ceiling of the limiter with noise far above it, and the pitch of a moving
+  delay.
+- The state-variable filter with settings that jump through its whole range every few samples: it must not grow loud.
+- The C interface against the Rust one, and what it does with null pointers and wrong voices.
 - A counter in place of the memory allocator, which must not move while sound is processed.
 - `tools/faults.py` puts one fault after another into a copy of the library and expects the tests to fail each time.
 

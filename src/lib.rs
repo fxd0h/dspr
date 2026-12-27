@@ -8,7 +8,11 @@
 //! | [`Biquad`] | second-order filter; [`design`] makes low-pass, high-pass, band-pass, notch, all-pass, peak and shelf |
 //! | [`OnePole`] | the simplest low-pass, and smoothing of control values |
 //! | [`Envelope`] | follows the level of a sound, with a time to rise and a time to fall |
-//! | [`Comb`] | feedback comb: an echo of the output, with a delay that may lie between two samples |
+//! | [`Svf`] | second-order filter whose settings may move while it runs |
+//! | [`Gain`], [`Mixer`] | volume of each voice, and the way into a stereo sum, both moving without clicks |
+//! | [`Delay`] | delay that may lie between two samples and may move |
+//! | [`Comb`] | feedback comb: a delay whose output goes back in |
+//! | [`Compressor`], [`Limiter`] | turn loud parts down; keep every sample below a ceiling |
 //! | [`Curve`] | reads values from a drawn curve, such as volume over distance |
 //!
 //! [`how_it_works`] explains the inside with pictures.
@@ -46,32 +50,46 @@
 //!
 //! # In the audio thread
 //!
-//! Processing calls and settings do not allocate, lock or wait. Only [`Comb::new`] and [`Curve::new`] allocate. A NaN or an infinity in the
+//! Processing calls and settings do not allocate, lock or wait. Only the `new` of [`Comb`], [`Delay`], [`Limiter`] and
+//! [`Curve`] allocates. A NaN or an infinity in the
 //! input stays in the memory of a filter until [`Effect::reset`].
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod biquad;
+#[cfg(feature = "c-api")]
+pub mod c_api;
 mod comb;
+mod compressor;
 mod curve;
+mod delay;
 pub mod design;
 mod effect;
 mod envelope;
 pub mod frames;
+mod gain;
 mod lanes;
+mod limiter;
 mod math;
 mod one_pole;
+mod ramp;
+mod svf;
 
 #[doc = include_str!("../docs/how-it-works.md")]
 pub mod how_it_works {}
 
 pub use biquad::Biquad;
 pub use comb::Comb;
+pub use compressor::{Compressor, CompressorSettings};
 pub use curve::{Curve, CurveError};
+pub use delay::Delay;
 pub use effect::Effect;
 pub use envelope::Envelope;
+pub use gain::{pan, Gain, Mixer};
 pub use lanes::{Voices, Width};
+pub use limiter::Limiter;
 pub use one_pole::OnePole;
+pub use svf::Svf;
 
 /// The code blocks of the README are compiled as tests.
 #[cfg(doctest)]

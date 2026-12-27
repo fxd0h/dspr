@@ -5,11 +5,13 @@
 
 mod common;
 use common::*;
-use dspr::design::{Coefficients, OnePoleCoefficients};
-use dspr::{Biquad, Comb, Curve, Effect, Envelope, OnePole, Voices, Width};
+use dspr::design::{Coefficients, OnePoleCoefficients, SvfCoefficients};
+use dspr::{Biquad, Comb, Compressor, CompressorSettings, Curve, Delay, Effect, Envelope, Gain, Limiter, Mixer, OnePole, Svf, Voices, Width};
 
 /// An effect with any settings: five numbers for each voice.
 trait Case {
+    /// False if the voices listen to each other.
+    const APART: bool;
     type E<const N: usize>: Effect<N> + Clone
     where
         Voices: Width<N>;
@@ -21,86 +23,66 @@ trait Case {
         Voices: Width<N>;
 }
 
-struct Biquads;
-impl Case for Biquads {
-    type E<const N: usize>
-        = Biquad<N>
-    where
-        Voices: Width<N>;
-    fn new<const N: usize>() -> Biquad<N>
-    where
-        Voices: Width<N>,
-    {
-        Biquad::new(Coefficients::THROUGH)
-    }
-    fn set<const N: usize>(e: &mut Biquad<N>, voice: usize, [b0, b1, b2, a1, a2]: [f32; 5])
-    where
-        Voices: Width<N>,
-    {
-        e.set(voice, Coefficients { b0, b1, b2, a1, a2: a2 * 0.7 });
-    }
+macro_rules! case {
+    ($name:ident, $effect:ident, apart $apart:literal, $new:expr, |$e:ident, $voice:ident, $s:pat_param| $set:expr) => {
+        struct $name;
+        impl Case for $name {
+            const APART: bool = $apart;
+            type E<const N: usize>
+                = $effect<N>
+            where
+                Voices: Width<N>;
+            fn new<const N: usize>() -> $effect<N>
+            where
+                Voices: Width<N>,
+            {
+                $new
+            }
+            fn set<const N: usize>($e: &mut $effect<N>, $voice: usize, $s: [f32; 5])
+            where
+                Voices: Width<N>,
+            {
+                $set
+            }
+        }
+    };
 }
 
-struct OnePoles;
-impl Case for OnePoles {
-    type E<const N: usize>
-        = OnePole<N>
-    where
-        Voices: Width<N>;
-    fn new<const N: usize>() -> OnePole<N>
-    where
-        Voices: Width<N>,
-    {
-        OnePole::new(OnePoleCoefficients { a: 1.0, b: 0.0 })
-    }
-    fn set<const N: usize>(e: &mut OnePole<N>, voice: usize, [a, b, ..]: [f32; 5])
-    where
-        Voices: Width<N>,
-    {
-        e.set(voice, OnePoleCoefficients { a, b });
-    }
+/// The length of a move, none for half of the values.
+fn samples(x: f32) -> u32 {
+    (x * 900.0) as u32
 }
 
-struct Envelopes;
-impl Case for Envelopes {
-    type E<const N: usize>
-        = Envelope<N>
-    where
-        Voices: Width<N>;
-    fn new<const N: usize>() -> Envelope<N>
-    where
-        Voices: Width<N>,
-    {
-        Envelope::new(48000.0, 0.0, 0.0)
-    }
-    fn set<const N: usize>(e: &mut Envelope<N>, voice: usize, [attack, release, ..]: [f32; 5])
-    where
-        Voices: Width<N>,
-    {
-        e.set(voice, 48000.0, attack as f64 * 0.01, release as f64 * 0.01);
-    }
-}
-
-struct Combs;
-impl Case for Combs {
-    type E<const N: usize>
-        = Comb<N>
-    where
-        Voices: Width<N>;
-    fn new<const N: usize>() -> Comb<N>
-    where
-        Voices: Width<N>,
-    {
-        Comb::new(700, 1.0, 0.0)
-    }
-    fn set<const N: usize>(e: &mut Comb<N>, voice: usize, [delay, feedback, short, ..]: [f32; 5])
-    where
-        Voices: Width<N>,
-    {
-        // Half of the delays are short, where the next output needs a sample of the same group.
-        e.set(voice, if short > 0.0 { delay.abs() * 8.0 } else { delay.abs() * 1100.0 }, feedback);
-    }
-}
+case!(Biquads, Biquad, apart true, Biquad::new(Coefficients::THROUGH), |e, voice, [b0, b1, b2, a1, a2]| {
+    e.set(voice, Coefficients { b0, b1, b2, a1, a2: a2 * 0.7 });
+});
+case!(OnePoles, OnePole, apart true, OnePole::new(OnePoleCoefficients { a: 1.0, b: 0.0 }), |e, voice, [a, b, ..]| {
+    e.set(voice, OnePoleCoefficients { a, b });
+});
+case!(Envelopes, Envelope, apart true, Envelope::new(48000.0, 0.0, 0.0), |e, voice, [attack, release, ..]| {
+    e.set(voice, 48000.0, attack as f64 * 0.01, release as f64 * 0.01);
+});
+// Half of the delays are short, where the next output needs a sample of the same group.
+case!(Combs, Comb, apart true, Comb::new(700, 1.0, 0.0), |e, voice, [delay, feedback, short, ..]| {
+    e.set(voice, if short > 0.0 { delay.abs() * 8.0 } else { delay.abs() * 1100.0 }, feedback);
+});
+case!(Svfs, Svf, apart true, Svf::new(SvfCoefficients::low_pass(48000.0, 100.0, 1.0)), |e, voice, [g, k, m0, m1, time]| {
+    e.move_to(voice, SvfCoefficients { g: g.abs() * 2.0, k: k.abs() * 2.0, mix: [m0, m1, m0 - m1] }, samples(time));
+});
+case!(Gains, Gain, apart true, Gain::new(-0.0), |e, voice, [gain, time, ..]| e.move_to(voice, gain, samples(time)));
+case!(Delays, Delay, apart true, Delay::new(700, 5.0), |e, voice, [delay, short, time, ..]| {
+    e.move_to(voice, if short > 0.0 { delay.abs() * 8.0 } else { delay.abs() * 1100.0 }, samples(time));
+});
+case!(Compressors, Compressor, apart false, Compressor::new(48000.0, CompressorSettings::default()), |e, voice, [a, b, c, d, f]| {
+    e.link(a > 0.5);
+    let [a, b, c, d, f] = [a, b, c, d, f].map(f64::from);
+    let settings = CompressorSettings { threshold: a * 40.0 - 20.0, ratio: b * 10.0, knee: c * 20.0, attack: d * 0.01, release: f * 0.1, makeup: d * 6.0 };
+    e.set(voice, 48000.0, settings);
+});
+case!(Limiters, Limiter, apart false, Limiter::new(48000.0, 0.0, 0.0006, 0.01), |e, voice, [ceiling, release, link, ..]| {
+    e.link(link > 0.5);
+    e.set(voice, 48000.0, ceiling as f64 * 12.0 - 6.0, release as f64 * 0.02);
+});
 
 fn length(r: &mut Random) -> usize {
     match r.below(4) {
@@ -122,10 +104,18 @@ where
         let (mut plain, mut cut, mut planar) = (fast.clone(), fast.clone(), fast.clone());
         for part in 0..4 {
             if part == 3 {
-                fast.reset();
-                plain = C::new();
-                cut = C::new();
-                planar.reset();
+                // Reset must leave nothing of the sound: from here on it is compared with a new one that has the same settings.
+                let s: Vec<[f32; 5]> = (0..N).map(|_| std::array::from_fn(|_| r.value(0))).collect();
+                (plain, cut) = (C::new(), C::new());
+                for (v, alone) in alone.iter_mut().enumerate() {
+                    for e in [&mut fast, &mut plain, &mut cut, &mut planar] {
+                        C::set(e, v, s[v]);
+                    }
+                    C::set::<1>(alone, 0, s[v]);
+                }
+                for e in [&mut fast, &mut plain, &mut cut, &mut planar] {
+                    e.reset();
+                }
                 alone.iter_mut().for_each(Effect::<1>::reset);
             }
             for (v, alone) in alone.iter_mut().enumerate() {
@@ -160,7 +150,7 @@ where
             let b: Vec<[f32; N]> = (0..length).map(|n| std::array::from_fn(|v| planes[v][n])).collect();
             assert_same("frames and planes", &a, &b);
 
-            for v in 0..N {
+            for v in (0..N).filter(|_| C::APART) {
                 let mut b: Vec<[f32; 1]> = input.iter().map(|frame| [frame[v]]).collect();
                 Effect::<1>::process(&mut alone[v], &mut b);
                 let a: Vec<[f32; 1]> = a.iter().map(|frame| [frame[v]]).collect();
@@ -193,6 +183,69 @@ fn envelope() {
 #[test]
 fn comb() {
     check_all::<Combs>();
+}
+#[test]
+fn svf() {
+    check_all::<Svfs>();
+}
+#[test]
+fn gain() {
+    check_all::<Gains>();
+}
+#[test]
+fn delay() {
+    check_all::<Delays>();
+}
+#[test]
+fn compressor() {
+    check_all::<Compressors>();
+}
+#[test]
+fn limiter() {
+    check_all::<Limiters>();
+}
+
+fn mix<const N: usize>()
+where
+    Voices: Width<N>,
+{
+    for round in 0..200 {
+        let kind = round % KINDS;
+        let mut r = Random(500 + round as u64);
+        let mut fast = Mixer::<N>::new([0.5, 0.25]);
+        let (mut plain, mut cut) = (fast.clone(), fast.clone());
+        for _ in 0..4 {
+            for v in 0..N {
+                let (gains, time) = ([r.value(kind), r.value(0)], samples(r.unit()));
+                for mixer in [&mut fast, &mut plain, &mut cut] {
+                    mixer.move_to(v, gains, time);
+                }
+            }
+            let length = length(&mut r);
+            let (voices, before): (Vec<[f32; N]>, Vec<[f32; 2]>) = (r.block(kind, length), r.block(kind, length));
+            let mut a = before.clone();
+            fast.add(&voices, &mut a);
+            let mut b = before.clone();
+            plain.add_plain(&voices, &mut b);
+            assert_same("fast and plain", &a, &b);
+            let (mut b, mut at) = (before, 0);
+            while at < length {
+                let end = length.min(at + r.below(40));
+                cut.add(&voices[at..end], &mut b[at..end]);
+                at = end;
+            }
+            assert_same("whole and cut", &a, &b);
+        }
+    }
+}
+
+#[test]
+fn mixer() {
+    mix::<1>();
+    mix::<2>();
+    mix::<4>();
+    mix::<8>();
+    mix::<16>();
 }
 
 /// Every length once, so that no ending of a block is missed.

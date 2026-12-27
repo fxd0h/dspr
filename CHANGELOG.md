@@ -1,5 +1,13 @@
 # Changes
 
+## 0.2.0
+
+The bits of all results of 0.1.0 stay the same.
+
+- New effects: `Svf`, a filter that may move; `Gain` and `Mixer`; `Delay`; `Compressor` and `Limiter`.
+- A C interface with the feature `c-api`: `include/dspr.h`, with examples for C, C++ and Swift.
+- `examples/how_many_voices.rs` and `cargo bench --bench times`, which also measures Apple's Accelerate and the crate `biquad`.
+
 ## 0.1.0
 
 A new interface; programs for 0.0.1 must be changed. The results differ from 0.0.1 in their last bits.

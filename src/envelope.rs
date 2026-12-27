@@ -39,10 +39,10 @@ pub struct Envelope<const N: usize> {
 }
 
 /// Levels below this are written as zero.
-const SILENCE: f32 = 1e-17;
+pub(crate) const SILENCE: f32 = 1e-17;
 
 /// `rate` in samples a second, `time` in seconds. No time, a negative one and NaN give 0: the level follows at once.
-fn factor(rate: f64, time: f64) -> f32 {
+pub(crate) fn factor(rate: f64, time: f64) -> f32 {
     let samples = rate * time;
     if samples > 0.0 {
         exp2(-2.0 * LOG2_10 / samples) as f32

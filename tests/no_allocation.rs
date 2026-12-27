@@ -3,7 +3,8 @@
 
 //! Nothing on the way of the sound asks for memory or gives it back.
 
-use dspr::{design, frames, Biquad, Comb, Curve, Effect, Envelope, OnePole, Voices, Width};
+use dspr::design::{self, SvfCoefficients};
+use dspr::{frames, Biquad, Comb, Compressor, CompressorSettings, Curve, Delay, Effect, Envelope, Gain, Limiter, Mixer, OnePole, Svf, Voices, Width};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -40,6 +41,13 @@ where
     let mut one_pole = OnePole::<N>::new(design::one_pole_low_pass(48000.0, 100.0));
     let mut envelope = Envelope::<N>::new(48000.0, 0.1, 0.1);
     let mut comb = Comb::<N>::new(5000, 300.5, 0.5);
+    let mut svf = Svf::<N>::new(SvfCoefficients::low_pass(48000.0, 100.0, 1.0));
+    let mut gain = Gain::<N>::new(1.0);
+    let mut delay = Delay::<N>::new(5000, 300.5);
+    let mut compressor = Compressor::<N>::new(48000.0, CompressorSettings::default());
+    let mut limiter = Limiter::<N>::new(48000.0, -1.0, 0.001, 0.1);
+    let mut mixer = Mixer::<N>::new([1.0, 0.5]);
+    let mut sum = vec![[0.0f32; 2]; 1000];
     let curve = Curve::lines(&[[0.0, 0.0], [1.0, 1.0]]).unwrap();
     let count = calls(|| {
         let block = frames::of::<N>(&mut sound);
@@ -47,7 +55,18 @@ where
         one_pole.set(0, design::one_pole_low_pass(48000.0, 200.0));
         envelope.set(0, 48000.0, 0.2, 0.3);
         comb.set(0, 4999.0, 0.4);
-        let effects: [&mut dyn Effect<N>; 4] = [&mut biquad, &mut one_pole, &mut envelope, &mut comb];
+        svf.move_to(0, SvfCoefficients::high_pass(48000.0, 500.0, 1.0), 300);
+        gain.move_to(0, 0.5, 300);
+        delay.move_to(0, 4999.0, 300);
+        compressor.link(true);
+        compressor.set(0, 48000.0, CompressorSettings { ratio: 9.0, ..Default::default() });
+        limiter.link(true);
+        limiter.set(0, 48000.0, -2.0, 0.3);
+        mixer.move_to(0, [0.0, 1.0], 300);
+        mixer.add(block, &mut sum);
+        mixer.add_plain(block, &mut sum);
+        let effects: [&mut dyn Effect<N>; 9] =
+            [&mut biquad, &mut one_pole, &mut envelope, &mut comb, &mut svf, &mut gain, &mut delay, &mut compressor, &mut limiter];
         for effect in effects {
             effect.process(block);
             effect.process_plain(block);

@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
+
+//! Times on one core: `cargo bench --bench times`. Blocks of 256 frames of noise. Every number is the time of one sample of one voice in
+//! nanoseconds: the median of 31 rounds, with the smallest and the largest. All cases take turns in each round. The effects of dspr work in place, so
+//! their times hold a copy of the input too. On a Mac the biquads of Apple's Accelerate stand beside them, and the crate `biquad`
+//! everywhere. Close other programs first.
+
+use dspr::design::{self, SvfCoefficients};
+use dspr::*;
+use std::hint::black_box;
+use std::time::Instant;
+
+const FRAMES: usize = 256;
+const ROUNDS: usize = 31;
+const RATE: f64 = 48000.0;
+
+struct Case {
+    name: String,
+    voices: usize,
+    call: Box<dyn FnMut()>,
+    calls: usize,
+    times: Vec<f64>,
+}
+
+/// The clock of this core in GHz, from a chain of steps that take one cycle each.
+fn clock() -> Option<f64> {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let (mut x, start) = (1u64, Instant::now());
+        for _ in 0..20_000 {
+            // SAFETY: changes one register.
+            unsafe { std::arch::asm!(".rept 1000", "eor {x}, {x}, {y}", ".endr", x = inout(reg) x, y = in(reg) 3u64, options(nomem, nostack)) };
+        }
+        black_box(x);
+        Some(2e7 / start.elapsed().as_nanos() as f64)
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    None
+}
+
+#[derive(Default)]
+struct Cases(Vec<Case>);
+
+impl Cases {
+    fn add(&mut self, name: impl Into<String>, voices: usize, mut call: impl FnMut() + 'static) {
+        // So many calls that one round takes about 5 ms.
+        let start = Instant::now();
+        (0..200).for_each(|_| call());
+        let calls = (200.0 * 5e-3 / start.elapsed().as_secs_f64()).ceil() as usize;
+        self.0.push(Case { name: name.into(), voices, call: Box::new(call), calls, times: vec![] });
+    }
+
+    fn run(&mut self) {
+        let before = clock();
+        for round in 0..ROUNDS + 2 {
+            for case in &mut self.0 {
+                let start = Instant::now();
+                (0..case.calls).for_each(|_| (case.call)());
+                let ns = start.elapsed().as_nanos() as f64 / (case.calls * case.voices * FRAMES) as f64;
+                // The first two rounds warm up.
+                if round >= 2 {
+                    case.times.push(ns);
+                }
+            }
+        }
+        if let (Some(before), Some(after)) = (before, clock()) {
+            println!("clock of the core: {before:.2} GHz before, {after:.2} GHz after");
+        }
+        println!("{:<34} {:>6} {:>8} {:>8} {:>8}", "ns for a sample of one voice", "voices", "median", "least", "most");
+        for case in &mut self.0 {
+            case.times.sort_by(f64::total_cmp);
+            println!("{:<34} {:>6} {:>8.3} {:>8.3} {:>8.3}", case.name, case.voices, case.times[ROUNDS / 2], case.times[0], case.times[ROUNDS - 1]);
+        }
+    }
+}
+
+fn noise<const N: usize>(seed: u32) -> Vec<[f32; N]> {
+    let mut s = seed;
+    let mut next = || {
+        s = s.wrapping_mul(1664525).wrapping_add(1013904223);
+        s as i32 as f32 / 2147483648.0
+    };
+    (0..FRAMES).map(|_| [0; N].map(|_| next())).collect()
+}
+
+fn effects<const N: usize>(cases: &mut Cases)
+where
+    Voices: Width<N>,
+{
+    let settings = CompressorSettings::default();
+    let all: Vec<(&str, Box<dyn Effect<N>>)> = vec![
+        ("Biquad", Box::new(Biquad::new(design::low_pass(RATE, 3000.0, 1.0)))),
+        ("OnePole", Box::new(OnePole::new(design::one_pole_low_pass(RATE, 300.0)))),
+        ("Svf", Box::new(Svf::new(SvfCoefficients::low_pass(RATE, 3000.0, 1.0)))),
+        ("Svf, moving", {
+            let mut svf = Svf::new(SvfCoefficients::low_pass(RATE, 3000.0, 1.0));
+            (0..N).for_each(|v| svf.move_to(v, SvfCoefficients::low_pass(RATE, 5000.0, 1.0), u32::MAX));
+            Box::new(svf)
+        }),
+        ("Envelope", Box::new(Envelope::new(RATE, 0.01, 0.1))),
+        ("Comb, 1000.5 samples", Box::new(Comb::new(2000, 1000.5, 0.5))),
+        ("Comb, 2.5 samples", Box::new(Comb::new(2000, 2.5, 0.5))),
+        ("Delay, 1000.5 samples", Box::new(Delay::new(2000, 1000.5))),
+        ("Delay, moving", {
+            let mut delay = Delay::new(2000, 1000.5);
+            (0..N).for_each(|v| delay.move_to(v, 1500.0, u32::MAX));
+            Box::new(delay)
+        }),
+        ("Gain", Box::new(Gain::new(0.5))),
+        ("Compressor", Box::new(Compressor::new(RATE, settings))),
+        ("Limiter, 1.5 ms ahead", Box::new(Limiter::new(RATE, -6.0, 0.0015, 0.1))),
+    ];
+    for (name, mut effect) in all {
+        let (input, mut block) = (noise::<N>(1), noise::<N>(1));
+        cases.add(name, N, move || {
+            block.copy_from_slice(black_box(&input));
+            effect.process(black_box(&mut block));
+        });
+    }
+    let input: Vec<Vec<f32>> = (0..N).map(|v| noise::<1>(v as u32 + 1).into_iter().flatten().collect()).collect();
+    let mut planes: [Vec<f32>; N] = std::array::from_fn(|v| input[v].clone());
+    let mut biquad = Biquad::<N>::new(design::low_pass(RATE, 3000.0, 1.0));
+    cases.add("Biquad, process_planar", N, move || {
+        planes.iter_mut().zip(black_box(&input)).for_each(|(to, from)| to.copy_from_slice(from));
+        biquad.process_planar(planes.each_mut().map(|p| p.as_mut_slice()));
+    });
+    let (input, mut block) = (noise::<N>(1), noise::<N>(1));
+    let mut four = [500.0, 1000.0, 3000.0, 9000.0].map(|freq| Biquad::<N>::new(design::peak(RATE, freq, 1.0, 3.0)));
+    cases.add("Biquad, four in turn", N, move || {
+        block.copy_from_slice(black_box(&input));
+        four.iter_mut().for_each(|biquad| biquad.process(black_box(&mut block)));
+    });
+    let (mut mixer, input, mut sum) = (Mixer::<N>::new([0.5, 0.5]), noise::<N>(1), vec![[0.0f32; 2]; FRAMES]);
+    cases.add("Mixer", N, move || {
+        sum.fill([0.0; 2]);
+        mixer.add(black_box(&input), black_box(&mut sum));
+    });
+}
+
+#[cfg(target_os = "macos")]
+mod accelerate {
+    use super::*;
+    use std::ffi::c_void;
+    #[link(name = "Accelerate", kind = "framework")]
+    unsafe extern "C" {
+        fn vDSP_biquad_CreateSetup(settings: *const f64, sections: usize) -> *mut c_void;
+        fn vDSP_biquad(setup: *const c_void, delay: *mut f32, x: *const f32, ix: isize, y: *mut f32, iy: isize, n: usize);
+        fn vDSP_biquadm_CreateSetup(settings: *const f64, sections: usize, channels: usize) -> *mut c_void;
+        fn vDSP_biquadm(setup: *mut c_void, x: *const *const f32, ix: isize, y: *const *mut f32, iy: isize, n: usize);
+    }
+
+    fn settings(times: usize) -> Vec<f64> {
+        let c = design::low_pass(RATE, 3000.0, 1.0);
+        [c.b0, c.b1, c.b2, c.a1, c.a2].map(f64::from).repeat(times)
+    }
+
+    fn mono() -> Vec<f32> {
+        noise::<1>(1).into_iter().flatten().collect()
+    }
+
+    pub fn add(cases: &mut Cases) {
+        // SAFETY, for this function: buffers of the lengths that the documentation of vDSP asks for, which live in the closures.
+        let setup = unsafe { vDSP_biquad_CreateSetup(settings(1).as_ptr(), 1) };
+        let (x, mut y, mut delay) = (mono(), mono(), [0f32; 4]);
+        cases.add("Accelerate vDSP_biquad", 1, move || unsafe {
+            vDSP_biquad(setup, delay.as_mut_ptr(), black_box(x.as_ptr()), 1, y.as_mut_ptr(), 1, FRAMES);
+        });
+        for channels in [1, 2, 4, 8, 16] {
+            let setup = unsafe { vDSP_biquadm_CreateSetup(settings(channels).as_ptr(), 1, channels) };
+            let (x, mut y) = (vec![mono(); channels], vec![mono(); channels]);
+            cases.add("Accelerate vDSP_biquadm", channels, move || unsafe {
+                let from: [*const f32; 16] = std::array::from_fn(|c| x[c % channels].as_ptr());
+                let to: [*mut f32; 16] = std::array::from_fn(|c| y[c % channels].as_mut_ptr());
+                vDSP_biquadm(setup, black_box(from.as_ptr()), 1, to.as_ptr(), 1, FRAMES);
+            });
+        }
+        // Four sections in one call, as an equalizer needs them.
+        let sections = |channels: usize| -> Vec<f64> {
+            let four = [500.0, 1000.0, 3000.0, 9000.0].map(|freq| design::peak(RATE, freq, 1.0, 3.0));
+            four.iter().flat_map(|c| [c.b0, c.b1, c.b2, c.a1, c.a2].map(f64::from).repeat(channels)).collect()
+        };
+        let setup = unsafe { vDSP_biquad_CreateSetup(sections(1).as_ptr(), 4) };
+        let (x, mut y, mut delay) = (mono(), mono(), [0f32; 10]);
+        cases.add("Accelerate vDSP_biquad, 4 sections", 1, move || unsafe {
+            vDSP_biquad(setup, delay.as_mut_ptr(), black_box(x.as_ptr()), 1, y.as_mut_ptr(), 1, FRAMES);
+        });
+        for channels in [1, 2, 4, 8, 16] {
+            let setup = unsafe { vDSP_biquadm_CreateSetup(sections(channels).as_ptr(), 4, channels) };
+            let (x, mut y) = (vec![mono(); channels], vec![mono(); channels]);
+            cases.add("Accelerate vDSP_biquadm, 4 sect.", channels, move || unsafe {
+                let from: [*const f32; 16] = std::array::from_fn(|c| x[c % channels].as_ptr());
+                let to: [*mut f32; 16] = std::array::from_fn(|c| y[c % channels].as_mut_ptr());
+                vDSP_biquadm(setup, black_box(from.as_ptr()), 1, to.as_ptr(), 1, FRAMES);
+            });
+        }
+        // Do the bits of vDSP depend on how a sound is cut? 4,096 samples in one call and in pieces.
+        let x: Vec<f32> = (0..16).flat_map(|n| noise::<1>(n + 1)).flatten().collect();
+        let whole = |cut: usize, multi: bool| {
+            let (mut y, mut at, mut delay) = (vec![0f32; x.len()], 0, [0f32; 4]);
+            let one = unsafe { vDSP_biquad_CreateSetup(settings(1).as_ptr(), 1) };
+            let many = unsafe { vDSP_biquadm_CreateSetup(settings(1).as_ptr(), 1, 1) };
+            while at < x.len() {
+                let n = cut.min(x.len() - at);
+                let (from, to) = (x[at..].as_ptr(), y[at..].as_mut_ptr());
+                unsafe {
+                    if multi {
+                        vDSP_biquadm(many, &from, 1, &to, 1, n);
+                    } else {
+                        vDSP_biquad(one, delay.as_mut_ptr(), from, 1, to, 1, n);
+                    }
+                }
+                at += n;
+            }
+            y
+        };
+        let differ = |a: Vec<f32>, b: Vec<f32>| a.iter().zip(&b).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+        for cut in [1, 7, 64, 100, 256] {
+            println!(
+                "Accelerate, {cut} samples a call against 4096: vDSP_biquad {} and vDSP_biquadm {} of 4096 results differ",
+                differ(whole(4096, false), whole(cut, false)),
+                differ(whole(4096, true), whole(cut, true))
+            );
+        }
+        println!("Accelerate, vDSP_biquad against vDSP_biquadm: {} of 4096 results differ", differ(whole(4096, false), whole(4096, true)));
+    }
+}
+
+fn main() {
+    let mut cases = Cases::default();
+    #[cfg(target_os = "macos")]
+    accelerate::add(&mut cases);
+    {
+        use biquad::Biquad as _;
+        let c = design::low_pass(RATE, 3000.0, 1.0);
+        let c = biquad::Coefficients { a1: c.a1, a2: c.a2, b0: c.b0, b1: c.b1, b2: c.b2 };
+        let (x, mut y) = (noise::<1>(1), noise::<1>(1));
+        let mut filter = biquad::DirectForm1::<f32>::new(c);
+        cases.add("crate biquad, DirectForm1", 1, move || y.iter_mut().zip(black_box(&x)).for_each(|(y, x)| *y = [filter.run(x[0])]));
+        let (x, mut y) = (noise::<1>(1), noise::<1>(1));
+        let mut filter = biquad::DirectForm2Transposed::<f32>::new(c);
+        cases.add("crate biquad, DirectForm2Transposed", 1, move || y.iter_mut().zip(black_box(&x)).for_each(|(y, x)| *y = [filter.run(x[0])]));
+    }
+    effects::<1>(&mut cases);
+    effects::<2>(&mut cases);
+    effects::<4>(&mut cases);
+    effects::<8>(&mut cases);
+    effects::<16>(&mut cases);
+    cases.run();
+}

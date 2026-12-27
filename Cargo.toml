@@ -3,17 +3,28 @@
 
 [package]
 name = "dspr"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
 authors = ["fxd0h <weimaraner@gmail.com>"]
 license = "GPL-3.0-only"
-description = "Sound functions for 1 to 16 voices at once that give the same bits on every machine: filters, envelope, comb, curve"
+description = "Sound functions for 1 to 16 voices at once that give the same bits on every machine: filters, delay, compressor, limiter, mixer"
 repository = "https://github.com/fxd0h/dspr"
 keywords = ["audio", "dsp", "filter", "deterministic", "neon"]
 categories = ["multimedia::audio"]
 exclude = [".github", "docs/assets"]
 documentation = "https://docs.rs/dspr"
+
+[features]
+# The functions of include/dspr.h.
+c-api = []
+
+[dev-dependencies]
+biquad = "0.6"
+
+[[bench]]
+name = "times"
+harness = false
 
 [lints.rust]
 missing_docs = "warn"
