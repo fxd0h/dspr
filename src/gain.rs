@@ -107,7 +107,7 @@ pub fn pan(place: f64) -> [f32; 2] {
     [cos(angle) as f32, sin(angle) as f32]
 }
 
-/// Adds N voices to a stereo sum, each with a gain for the left and one for the right side, which can move without a click.
+/// Adds N voices to a stereo sum, each with a gain for the left and one for the right side, which can move without a click. For other numbers of outputs see [`Matrix`].
 ///
 /// ```
 /// use dspr::{pan, Mixer};
@@ -120,39 +120,55 @@ pub fn pan(place: f64) -> [f32; 2] {
 /// mixer.add(&voices, &mut sum);
 /// assert_eq!(sum[0], [0.5, 0.25]);
 /// ```
+pub type Mixer<const N: usize> = Matrix<N, 2>;
+
+/// Adds N voices to M outputs, with a gain for each voice in each output. The gains can move without a click: M = 1 is a mono sum, 2 stereo
+/// ([`Mixer`]), 6 a sum for 5.1 loudspeakers, and M may be any other number.
 ///
-/// For each side: every voice is multiplied with its gain; the products of voice v and voice v + N/2 are added, and so on with
+/// ```
+/// use dspr::Matrix;
+///
+/// // A stereo sound to the front, and half of it to the back.
+/// let mut matrix = Matrix::<2, 4>::new([0.0; 4]);
+/// matrix.move_to(0, [1.0, 0.0, 0.5, 0.0], 0);
+/// matrix.move_to(1, [0.0, 1.0, 0.0, 0.5], 0);
+/// let mut sum = [[0.0f32; 4]; 64];
+/// matrix.add(&[[0.5, -0.5]; 64], &mut sum);
+/// assert_eq!(sum[0], [0.5, -0.5, 0.25, -0.25]);
+/// ```
+///
+/// For each output: every voice is multiplied with its gain; the products of voice v and voice v + N/2 are added, and so on with
 /// the half that is left, until one number stands; that is added to the sum. Each step is rounded.
 #[derive(Clone, Debug)]
-pub struct Mixer<const N: usize> {
-    set: Ramp<N, 2>,
+pub struct Matrix<const N: usize, const M: usize> {
+    set: Ramp<N, M>,
 }
 
-struct Mix<'a, const N: usize>(&'a mut Mixer<N>, &'a [[f32; N]], &'a mut [[f32; 2]]);
+struct Mix<'a, const N: usize, const M: usize>(&'a mut Matrix<N, M>, &'a [[f32; N]], &'a mut [[f32; M]]);
 
-impl<const N: usize> Work for Mix<'_, N>
+impl<const N: usize, const M: usize> Work for Mix<'_, N, M>
 where
     Voices: Width<N>,
 {
     #[inline(always)]
     fn fast(self) {
-        let Mix(Mixer { set }, mut from, mut to) = self;
+        let Mix(Matrix { set }, mut from, mut to) = self;
         while !from.is_empty() {
             let (count, _) = set.stretch(from.len());
             let (now, sum);
             (now, from) = from.split_at(count);
             (sum, to) = to.split_at_mut(count);
             // A voice at rest has a step that changes nothing, so one loop is enough here.
-            let [mut left, mut right] = set.now.each_ref().map(|v| V::<N>::load(v));
-            let [dl, dr] = set.step.each_ref().map(|v| V::<N>::load(v));
+            let mut gains = set.now.each_ref().map(|v| V::<N>::load(v));
+            let steps = set.step.each_ref().map(|v| V::<N>::load(v));
             for (frame, sum) in now.iter().zip(sum) {
                 let x = V::<N>::load(frame);
-                (left, right) = (left.add(dl), right.add(dr));
-                sum[0] += left.mul(x).sum();
-                sum[1] += right.mul(x).sum();
+                for m in 0..M {
+                    gains[m] = gains[m].add(steps[m]);
+                    sum[m] += gains[m].mul(x).sum();
+                }
             }
-            left.store(&mut set.now[0]);
-            right.store(&mut set.now[1]);
+            gains.iter().zip(&mut set.now).for_each(|(gain, to)| gain.store(to));
         }
     }
 
@@ -161,20 +177,20 @@ where
     }
 }
 
-impl<const N: usize> Mixer<N>
+impl<const N: usize, const M: usize> Matrix<N, M>
 where
     Voices: Width<N>,
 {
-    /// All voices with the same gains for left and right.
-    pub fn new(gains: [f32; 2]) -> Self {
-        Mixer { set: Ramp::new(gains) }
+    /// All voices with the same gains, one for each output.
+    pub fn new(gains: [f32; M]) -> Self {
+        Matrix { set: Ramp::new(gains) }
     }
 
     /// Moves the gains of one voice over the next `samples` samples; 0 sets them at once.
     ///
     /// # Panics
     /// If there is no such voice.
-    pub fn move_to(&mut self, voice: usize, gains: [f32; 2], samples: u32) {
+    pub fn move_to(&mut self, voice: usize, gains: [f32; M], samples: u32) {
         self.set.go(voice, gains, samples);
     }
 
@@ -182,23 +198,24 @@ where
     ///
     /// # Panics
     /// If the two are not of the same length.
-    pub fn add(&mut self, voices: &[[f32; N]], sum: &mut [[f32; 2]]) {
+    pub fn add(&mut self, voices: &[[f32; N]], sum: &mut [[f32; M]]) {
         assert_eq!(voices.len(), sum.len(), "the voices and the sum are not of the same length");
         run(Mix(self, voices, sum));
     }
 
-    /// The same bits as [`add`](Mixer::add), from the formulas line by line.
+    /// The same bits as [`add`](Matrix::add), from the formulas line by line.
     ///
     /// # Panics
     /// If the two are not of the same length.
-    pub fn add_plain(&mut self, voices: &[[f32; N]], sum: &mut [[f32; 2]]) {
+    pub fn add_plain(&mut self, voices: &[[f32; N]], sum: &mut [[f32; M]]) {
         assert_eq!(voices.len(), sum.len(), "the voices and the sum are not of the same length");
         for (frame, sum) in voices.iter().zip(sum) {
-            let mut part = [[0.0; N]; 2];
+            let mut part = [[0.0; N]; M];
             for v in 0..N {
                 let gains = self.set.next(v);
-                part[0][v] = gains[0] * frame[v];
-                part[1][v] = gains[1] * frame[v];
+                for m in 0..M {
+                    part[m][v] = gains[m] * frame[v];
+                }
             }
             for (sum, mut part) in sum.iter_mut().zip(part) {
                 let mut half = N / 2;

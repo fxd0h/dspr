@@ -4,7 +4,7 @@
 //! Nothing on the way of the sound asks for memory or gives it back.
 
 use dspr::design::{self, SvfCoefficients};
-use dspr::{frames, Biquad, Comb, Compressor, CompressorSettings, Curve, Delay, Effect, Envelope, Gain, Limiter, Mixer, OnePole, Svf, Voices, Width};
+use dspr::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -47,6 +47,11 @@ where
     let mut compressor = Compressor::<N>::new(48000.0, CompressorSettings::default());
     let mut limiter = Limiter::<N>::new(48000.0, -1.0, 0.001, 0.1);
     let mut mixer = Mixer::<N>::new([1.0, 0.5]);
+    let mut all_pass = AllPass::<N>::new(5000, 300, 0.5);
+    let mut reverb = Reverb::<N>::new(48000.0, 1.0, 0.01, ReverbSettings::default());
+    let mut resampler = Resampler::<N>::new(Quality::Good, 1.0);
+    let mut head = Head::<N>::new(48000.0, 0.0875);
+    let input = vec![0.5f32; 3000];
     let mut sum = vec![[0.0f32; 2]; 1000];
     let curve = Curve::lines(&[[0.0, 0.0], [1.0, 1.0]]).unwrap();
     let count = calls(|| {
@@ -63,10 +68,20 @@ where
         limiter.link(true);
         limiter.set(0, 48000.0, -2.0, 0.3);
         mixer.move_to(0, [0.0, 1.0], 300);
+        all_pass.set(0, 4999, 0.4);
+        reverb.move_to(0, ReverbSettings { time: 3.0, ..Default::default() }, 300);
+        resampler.move_to(0, 2.0, 300);
+        resampler.process(&[&input; N], block);
+        resampler.process_plain(&[&input[..100]; N], block);
+        resampler.reset();
+        head.move_to(0, 1.0, 0.5, 300);
+        head.add(block, &mut sum);
+        head.add_plain(block, &mut sum);
+        head.reset();
         mixer.add(block, &mut sum);
         mixer.add_plain(block, &mut sum);
-        let effects: [&mut dyn Effect<N>; 9] =
-            [&mut biquad, &mut one_pole, &mut envelope, &mut comb, &mut svf, &mut gain, &mut delay, &mut compressor, &mut limiter];
+        let effects: [&mut dyn Effect<N>; 11] =
+            [&mut biquad, &mut one_pole, &mut envelope, &mut comb, &mut svf, &mut gain, &mut delay, &mut compressor, &mut limiter, &mut all_pass, &mut reverb];
         for effect in effects {
             effect.process(block);
             effect.process_plain(block);

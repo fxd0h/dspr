@@ -47,7 +47,7 @@ const GUARD: usize = 8;
 
 /// The curve through a, b, c and d (newest first) at the place t from b to c.
 #[inline(always)]
-fn between<L: Lanes>([d, c, b, a]: [L; 4], t: L) -> L {
+pub(crate) fn between<L: Lanes>([d, c, b, a]: [L; 4], t: L) -> L {
     let c1 = L::splat(0.5).mul(c.sub(a));
     let c3 = L::splat(1.5).fused(b.sub(c), L::splat(0.5).mul(d.sub(a)));
     let c2 = a.sub(b).add(c1.sub(c3));

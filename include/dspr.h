@@ -60,6 +60,12 @@ dspr_svf_settings dspr_svf_peak(double rate, double freq, double q, double gain)
 dspr_svf_settings dspr_svf_low_shelf(double rate, double freq, double q, double gain);
 dspr_svf_settings dspr_svf_high_shelf(double rate, double freq, double q, double gain);
 
+/* A room: seconds until low tones have fallen by 60 dB, the same for the frequency "high" in Hz, diffusion from 0 to 1, and which of two ways to listen. */
+typedef struct {
+    double time, high_time, high, diffusion;
+    bool other_side;
+} dspr_reverb_settings;
+
 /* Effects. All voices begin with the same settings. "samples" is the length of a move; 0 is at once. Delays are in samples, "longest" at most 10 million. */
 dspr_effect* dspr_biquad_new(size_t voices, dspr_biquad_settings settings);
 bool dspr_biquad_set(dspr_effect* effect, size_t voice, dspr_biquad_settings settings);
@@ -79,6 +85,10 @@ dspr_effect* dspr_compressor_new(size_t voices, double rate, dspr_compressor_set
 bool dspr_compressor_set(dspr_effect* effect, size_t voice, double rate, dspr_compressor_settings settings);
 dspr_effect* dspr_limiter_new(size_t voices, double rate, double ceiling, double ahead, double release);
 bool dspr_limiter_set(dspr_effect* effect, size_t voice, double rate, double ceiling, double release);
+dspr_effect* dspr_all_pass_new(size_t voices, size_t longest, size_t delay, float gain);
+bool dspr_all_pass_set(dspr_effect* effect, size_t voice, size_t delay, float gain);
+dspr_effect* dspr_reverb_new(size_t voices, double rate, double size, double before, dspr_reverb_settings settings);
+bool dspr_reverb_move_to(dspr_effect* effect, size_t voice, dspr_reverb_settings settings, uint32_t samples);
 /* Compressor and limiter: turn all voices down together. */
 bool dspr_link(dspr_effect* effect, bool linked);
 
@@ -106,6 +116,52 @@ dspr_mixer* dspr_mixer_new(size_t voices, float left, float right);
 bool dspr_mixer_move_to(dspr_mixer* mixer, size_t voice, float left, float right, uint32_t samples);
 void dspr_mixer_add(dspr_mixer* mixer, const float* frames, float* stereo, size_t count);
 void dspr_mixer_free(dspr_mixer* mixer);
+
+/* Adds voices to 1, 2, 4, 6 or 8 outputs, with one gain for each voice in each output. "gains" holds one number for each output. */
+typedef struct dspr_matrix dspr_matrix;
+dspr_matrix* dspr_matrix_new(size_t voices, size_t outputs, const float* gains);
+bool dspr_matrix_move_to(dspr_matrix* matrix, size_t voice, const float* gains, uint32_t samples);
+void dspr_matrix_add(dspr_matrix* matrix, const float* frames, float* sum, size_t count);
+void dspr_matrix_free(dspr_matrix* matrix);
+
+/* Plays each voice at a speed of its own: samples of the sound for each sample of the output. The filter is made for "speed". */
+enum { DSPR_LINEAR, DSPR_CUBIC, DSPR_QUICK, DSPR_GOOD, DSPR_FINE };
+typedef struct {
+    const float* samples;
+    size_t length;
+    size_t loop_start, loop_end; /* after sample loop_end - 1 comes loop_start; loop_end = 0: no loop */
+} dspr_sound;
+typedef struct dspr_resampler dspr_resampler;
+dspr_resampler* dspr_resampler_new(size_t voices, uint32_t quality, double speed);
+bool dspr_resampler_move_to(dspr_resampler* resampler, size_t voice, double speed, uint32_t samples);
+/* How many samples a voice will take for so many outputs, and how many it reads beyond the one that it plays. */
+size_t dspr_resampler_needs(const dspr_resampler* resampler, size_t voice, size_t outputs);
+size_t dspr_resampler_ahead(const dspr_resampler* resampler);
+/* One sound and one place for each voice. "at" is the next sample to take, 0 at the beginning; it goes on by itself. */
+void dspr_resampler_process(dspr_resampler* resampler, const dspr_sound* sounds, size_t* at, float* frames, size_t count);
+void dspr_resampler_reset(dspr_resampler* resampler);
+void dspr_resampler_free(dspr_resampler* resampler);
+
+/* Whole numbers of 16 and 24 bits, the latter in three bytes or in the lower part of an int32_t. "from" and "to" must not have a common part. */
+void dspr_from_i16(const int16_t* from, float* to, size_t count);
+void dspr_to_i16(const float* from, int16_t* to, size_t count);
+void dspr_from_i24(const uint8_t (*from)[3], float* to, size_t count);
+void dspr_to_i24(const float* from, uint8_t (*to)[3], size_t count);
+void dspr_from_i24_in_32(const int32_t* from, float* to, size_t count);
+void dspr_to_i24_in_32(const float* from, int32_t* to, size_t count);
+
+/* Gain over a distance, and the speed at which a moving sound must be played. Places and velocities have three numbers each. */
+enum { DSPR_INVERSE, DSPR_LINE, DSPR_POWER };
+double dspr_distance_gain(uint32_t fall, double nearest, double farthest, double rolloff, double distance);
+double dspr_doppler(double sound, const double (*listener)[3], const double (*its_velocity)[3], const double (*source)[3], const double (*velocity)[3]);
+
+/* Voices around a listener with headphones. "side" goes from -1, left, to 1, right. */
+typedef struct dspr_head dspr_head;
+dspr_head* dspr_head_new(size_t voices, double rate, double radius);
+bool dspr_head_move_to(dspr_head* head, size_t voice, double side, float gain, uint32_t samples);
+void dspr_head_add(dspr_head* head, const float* frames, float* stereo, size_t count);
+void dspr_head_reset(dspr_head* head);
+void dspr_head_free(dspr_head* head);
 
 #ifdef __cplusplus
 }

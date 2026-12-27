@@ -109,6 +109,8 @@ where
             (0..N).for_each(|v| delay.move_to(v, 1500.0, u32::MAX));
             Box::new(delay)
         }),
+        ("AllPass, 1000 samples", Box::new(AllPass::new(2000, 1000, 0.7))),
+        ("Reverb", Box::new(Reverb::new(RATE, 1.0, 0.01, ReverbSettings::default()))),
         ("Gain", Box::new(Gain::new(0.5))),
         ("Compressor", Box::new(Compressor::new(RATE, settings))),
         ("Limiter, 1.5 ms ahead", Box::new(Limiter::new(RATE, -6.0, 0.0015, 0.1))),
@@ -132,6 +134,40 @@ where
     cases.add("Biquad, four in turn", N, move || {
         block.copy_from_slice(black_box(&input));
         four.iter_mut().for_each(|biquad| biquad.process(black_box(&mut block)));
+    });
+    let sound: Vec<f32> = (0..8).flat_map(|n| noise::<1>(n + 9)).flatten().collect();
+    for (name, quality, speed) in [
+        ("Resampler, Linear", Quality::Linear, 0.91875),
+        ("Resampler, Cubic", Quality::Cubic, 0.91875),
+        ("Resampler, Quick", Quality::Quick, 0.91875),
+        ("Resampler, Good", Quality::Good, 0.91875),
+        ("Resampler, Fine", Quality::Fine, 0.91875),
+        ("Resampler, Good, twice as fast", Quality::Good, 2.0),
+    ] {
+        let (sound, mut at, mut block) = (sound.clone(), [0; N], noise::<N>(1));
+        let mut resampler = Resampler::<N>::new(quality, speed);
+        cases.add(name, N, move || {
+            let sounds = [Looped { sound: black_box(&sound), start: 0, end: 2048 }; N];
+            resampler.process_loops(&sounds, &mut at, black_box(&mut block));
+        });
+    }
+    for moving in [false, true] {
+        let (mut head, input, mut sum) = (Head::<N>::new(RATE, 0.0875), noise::<N>(1), vec![[0.0f32; 2]; FRAMES]);
+        (0..N).for_each(|v| head.move_to(v, 1.0, 1.0, if moving { u32::MAX } else { 0 }));
+        cases.add(if moving { "Head, moving" } else { "Head" }, N, move || {
+            sum.fill([0.0; 2]);
+            head.add(black_box(&input), black_box(&mut sum));
+        });
+    }
+    let (mut matrix, input, mut sum) = (Matrix::<N, 1>::new([0.5]), noise::<N>(1), vec![[0.0f32; 1]; FRAMES]);
+    cases.add("Matrix, to 1", N, move || {
+        sum.fill([0.0]);
+        matrix.add(black_box(&input), black_box(&mut sum));
+    });
+    let (mut matrix, input, mut sum) = (Matrix::<N, 6>::new([0.5; 6]), noise::<N>(1), vec![[0.0f32; 6]; FRAMES]);
+    cases.add("Matrix, to 6", N, move || {
+        sum.fill([0.0; 6]);
+        matrix.add(black_box(&input), black_box(&mut sum));
     });
     let (mut mixer, input, mut sum) = (Mixer::<N>::new([0.5, 0.5]), noise::<N>(1), vec![[0.0f32; 2]; FRAMES]);
     cases.add("Mixer", N, move || {
@@ -312,8 +348,34 @@ mod accelerate {
     }
 }
 
+fn conversions(cases: &mut Cases) {
+    let sound: Vec<f32> = noise::<1>(1).into_iter().flatten().collect();
+    macro_rules! both {
+        ($to:ident $from:ident $zero:expr) => {
+            let (from, mut to) = (sound.clone(), vec![$zero; FRAMES]);
+            cases.add(concat!("samples::", stringify!($to)), 1, move || samples::$to(black_box(&from), black_box(&mut to)));
+            let (from, mut to) = (vec![$zero; FRAMES], sound.clone());
+            cases.add(concat!("samples::", stringify!($from)), 1, move || samples::$from(black_box(&from), black_box(&mut to)));
+        };
+    }
+    both!(to_i16 from_i16 0i16);
+    both!(to_i24 from_i24 [0u8; 3]);
+    both!(to_i24_in_32 from_i24_in_32 0i32);
+}
+
 fn main() {
     let mut cases = Cases::default();
+    // `-- --new` leaves out all but what 0.4 brought.
+    if std::env::args().any(|arg| arg == "--new") {
+        conversions(&mut cases);
+        effects::<1>(&mut cases);
+        effects::<2>(&mut cases);
+        effects::<4>(&mut cases);
+        effects::<8>(&mut cases);
+        effects::<16>(&mut cases);
+        cases.0.retain(|case| ["samples", "Resampler", "AllPass", "Reverb", "Head", "Matrix", "Mixer"].iter().any(|name| case.name.starts_with(name)));
+        return cases.run();
+    }
     #[cfg(all(feature = "block", target_arch = "aarch64"))]
     {
         blocks::add(&mut cases);
@@ -338,6 +400,7 @@ fn main() {
         let mut filter = biquad::DirectForm2Transposed::<f32>::new(c);
         cases.add("crate biquad, DirectForm2Transposed", 1, move || y.iter_mut().zip(black_box(&x)).for_each(|(y, x)| *y = [filter.run(x[0])]));
     }
+    conversions(&mut cases);
     effects::<1>(&mut cases);
     effects::<2>(&mut cases);
     effects::<4>(&mut cases);

@@ -67,7 +67,7 @@ fn angle(rate: f64, freq: f64) -> f64 {
 }
 
 /// Written so that a NaN gives the lower end.
-fn limited(v: f64, low: f64, high: f64) -> f64 {
+pub(crate) fn limited(v: f64, low: f64, high: f64) -> f64 {
     let v = if v > low { v } else { low };
     if v < high {
         v

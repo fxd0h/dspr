@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
+
+//! The table for reading a sound between its samples: a sine cardinal under a Kaiser window, as rows of weights for places from one sample to the next.
+
+use crate::math::{bessel, sin};
+use core::f64::consts::PI;
+
+/// `(1 << steps) + 1` rows of `taps` weights. Weight k of row r belongs to the sample `k - (taps / 2 - 1)` when the place is `r / 2^steps`.
+#[derive(Debug)]
+pub struct Kernel {
+    pub taps: usize,
+    pub steps: u32,
+    rows: Vec<f32>,
+}
+
+impl Kernel {
+    /// `half` is the frequency where half of the level is left, as a part of half the sample rate, and `beta` the shape of the window.
+    pub fn new(taps: usize, steps: u32, half: f64, beta: f64) -> Self {
+        let count = (1 << steps) + 1;
+        let mut rows = Vec::with_capacity(taps * count);
+        let mut row = vec![0.0; taps];
+        for r in 0..count {
+            let place = r as f64 / f64::from(1u32 << steps);
+            for (k, w) in row.iter_mut().enumerate() {
+                let x = k as f64 - (taps / 2 - 1) as f64 - place;
+                let edge = 2.0 * x / taps as f64;
+                *w = cardinal(half * x) * bessel(beta * (1.0 - edge * edge).max(0.0).sqrt());
+            }
+            // A steady sound must come out at its level from every row.
+            let sum: f64 = row.iter().sum();
+            rows.extend(row.iter().map(|w| (w / sum) as f32));
+        }
+        Kernel { taps, steps, rows }
+    }
+
+    /// The two rows around a place in 1 / 2^32 of a sample, one after the other, and how far it is from the first to the second.
+    #[inline(always)]
+    pub fn at(&self, place: u32) -> (&[f32], f32) {
+        let row = (place >> (32 - self.steps)) as usize;
+        (&self.rows[row * self.taps..][..2 * self.taps], crate::resampler::part(place << self.steps))
+    }
+}
+
+/// sin(pi x) / (pi x).
+fn cardinal(x: f64) -> f64 {
+    let x = x.abs();
+    let part = x % 2.0;
+    let sine = if part > 1.0 { -sin(PI * (part - 1.0)) } else { sin(PI * part) };
+    if x == 0.0 {
+        1.0
+    } else {
+        sine / (PI * x)
+    }
+}

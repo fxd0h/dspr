@@ -4,7 +4,7 @@
 //! The results as fixed numbers. They were written down once; every machine must give them again, from both forms.
 
 use dspr::design::{self, SvfCoefficients};
-use dspr::{pan, Biquad, Comb, Compressor, CompressorSettings, Curve, Delay, Effect, Envelope, Gain, Limiter, Mixer, OnePole, Svf};
+use dspr::*;
 
 /// A hash of all bits (FNV-1a, 64 bits).
 fn hash(values: impl IntoIterator<Item = f32>) -> u64 {
@@ -102,6 +102,44 @@ fn the_bits_are_the_written_ones() {
     mixer.add_plain(&sound(), &mut sums[1]);
     assert_eq!(sums[0], sums[1]);
 
+    let mut all_pass = AllPass::new(2000, 149, 0.75);
+    all_pass.set(1, 1, -0.5);
+    all_pass.set(2, 1999, 0.6);
+    let settings = ReverbSettings::default();
+    let mut reverb = Reverb::new(48000.0, 0.7, 0.003, settings);
+    reverb.move_to(1, ReverbSettings { time: 0.4, high_time: 0.1, high: 3000.0, diffusion: 0.5, other_side: true }, 9999);
+    let voice = sound().into_iter().flatten().collect::<Vec<_>>();
+    let mut played = Vec::new();
+    for (n, quality) in [Quality::Linear, Quality::Cubic, Quality::Quick, Quality::Good, Quality::Fine].into_iter().enumerate() {
+        let mut resampler = Resampler::<4>::new(quality, 1.0 + n as f64 / 3.0);
+        resampler.move_to(1, 0.3, 4000);
+        resampler.move_to(2, 7.7, 5000);
+        let looped = Looped { sound: &voice, start: 5000, end: 5000 + 37 * n };
+        let mut blocks = [vec![[0.0f32; 4]; 6000], vec![[0.0f32; 4]; 6000]];
+        resampler.clone().process_loops(&[looped; 4], &mut [0; 4], &mut blocks[0]);
+        resampler.process_loops_plain(&[looped; 4], &mut [0; 4], &mut blocks[1]);
+        assert_eq!(blocks[0], blocks[1]);
+        played.extend(blocks[0].iter().flatten());
+    }
+    let mut head = Head::<4>::new(48000.0, 0.0875);
+    head.move_to(0, -0.8, 1.0, 0);
+    head.move_to(1, 0.33, 0.7, 5000);
+    head.move_to(2, 1.0, 0.2, 20000);
+    let mut ears = [vec![[0.25f32; 2]; 20000], vec![[0.25f32; 2]; 20000]];
+    head.clone().add(&sound(), &mut ears[0]);
+    head.add_plain(&sound(), &mut ears[1]);
+    assert_eq!(ears[0], ears[1]);
+    let mut settings = Vec::new();
+    for n in 0..500 {
+        let x = n as f64 / 250.0 - 1.0;
+        for fall in [space::Fall::Inverse, space::Fall::Linear, space::Fall::Power] {
+            settings.push(space::Distance { fall, rolloff: 1.3, ..Default::default() }.gain((x + 1.0) * 700.0));
+        }
+        settings.push(space::doppler(343.2, [x, 1.0, 2.0], [3.0, x, 9.0], [0.3, 0.0, x], [-20.0, 5.0 * x, 70.0]));
+        let seen = space::seen_from([x, 1.0, 2.0], [0.1, x, 1.0], [0.0, 5.0, x]);
+        settings.extend([seen.distance, seen.side]);
+    }
+
     let found = [
         ("design", hash(filters)),
         ("biquad", both(biquad)),
@@ -116,6 +154,12 @@ fn the_bits_are_the_written_ones() {
         ("compressor", both(compressor)),
         ("limiter", both(limiter)),
         ("mixer", hash(sums[0].iter().flatten().copied())),
+        ("all-pass", both(all_pass)),
+        ("reverb", both(reverb)),
+        ("resampler", hash(played)),
+        ("head", hash(ears[0].iter().flatten().copied())),
+        // Both halves of each f64.
+        ("space", hash(settings.iter().flat_map(|x| [f32::from_bits(x.to_bits() as u32), f32::from_bits((x.to_bits() >> 32) as u32)]))),
     ];
     let written = [
         ("design", 0x6472d09c3197ab1e),
@@ -131,6 +175,11 @@ fn the_bits_are_the_written_ones() {
         ("compressor", 0x61c996774d558288),
         ("limiter", 0xd61c99eb12edee0e),
         ("mixer", 0x78c9de23158be749),
+        ("all-pass", 1),
+        ("reverb", 1),
+        ("resampler", 1),
+        ("head", 1),
+        ("space", 1),
     ];
     for (f, w) in found.iter().zip(written) {
         println!("{:<10} {:#018x} {}", f.0, f.1, if f.1 == w.1 { "as written" } else { "NOT as written" });
