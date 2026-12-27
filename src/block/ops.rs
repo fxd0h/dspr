@@ -22,8 +22,7 @@
 use core::arch::{aarch64::*, asm};
 
 macro_rules! binary {
-    ($(#[$doc:meta])* $name:ident, $ty:ty, $text:literal) => {
-        $(#[$doc])*
+    ($name:ident, $ty:ty, $text:literal) => {
         #[inline(always)]
         pub fn $name(a: $ty, b: $ty) -> $ty {
             let r: $ty;
@@ -38,8 +37,7 @@ macro_rules! binary {
 }
 
 macro_rules! unary {
-    ($(#[$doc:meta])* $name:ident, $ty:ty, $text:literal) => {
-        $(#[$doc])*
+    ($name:ident, $ty:ty, $text:literal) => {
         #[inline(always)]
         pub fn $name(a: $ty) -> $ty {
             let r: $ty;
@@ -54,8 +52,7 @@ macro_rules! unary {
 }
 
 macro_rules! accumulate {
-    ($(#[$doc:meta])* $name:ident, $ty:ty, $by:ty, $text:literal) => {
-        $(#[$doc])*
+    ($name:ident, $ty:ty, $by:ty, $text:literal) => {
         #[inline(always)]
         pub fn $name(p: $ty, q: $by, r: $ty) -> $ty {
             let mut d = r;
@@ -70,23 +67,23 @@ macro_rules! accumulate {
 }
 
 // ---- one value ----
-binary!(/// `R(a + b)`
-    add, f32, "fadd {r:s}, {a:s}, {b:s}");
-binary!(/// `R(a - b)`
-    sub, f32, "fsub {r:s}, {a:s}, {b:s}");
-binary!(/// `R(a * b)`
-    mul, f32, "fmul {r:s}, {a:s}, {b:s}");
-binary!(/// `R(a / b)`
-    div, f32, "fdiv {r:s}, {a:s}, {b:s}");
-binary!(/// All ones if `a >= b`, else all zeros. Zeros if one is NaN.
-    mask_ge, f32, "fcmge {r:s}, {a:s}, {b:s}");
-binary!(/// All ones if `a > b`, else all zeros. Zeros if one is NaN.
-    mask_gt, f32, "fcmgt {r:s}, {a:s}, {b:s}");
+// `R(a + b)`
+binary!(add, f32, "fadd {r:s}, {a:s}, {b:s}");
+// `R(a - b)`
+binary!(sub, f32, "fsub {r:s}, {a:s}, {b:s}");
+// `R(a * b)`
+binary!(mul, f32, "fmul {r:s}, {a:s}, {b:s}");
+// `R(a / b)`
+binary!(div, f32, "fdiv {r:s}, {a:s}, {b:s}");
+// All ones if `a >= b`, else all zeros. Zeros if one is NaN.
+binary!(mask_ge, f32, "fcmge {r:s}, {a:s}, {b:s}");
+// All ones if `a > b`, else all zeros. Zeros if one is NaN.
+binary!(mask_gt, f32, "fcmgt {r:s}, {a:s}, {b:s}");
 binary!(xor, f32, "eor {r:v}.8b, {a:v}.8b, {b:v}.8b");
-unary!(/// Largest integer that is not above `a`.
-    floor, f32, "frintm {r:s}, {a:s}");
-unary!(/// `-a` by the rules of the mode: with the alternate ones a NaN keeps its sign, as it does inside [`fused_sub`].
-    minus, f32, "fneg {r:s}, {a:s}");
+// Largest integer that is not above `a`.
+unary!(floor, f32, "frintm {r:s}, {a:s}");
+// `-a` by the rules of the mode: with the alternate ones a NaN keeps its sign, as it does inside [`fused_sub`].
+unary!(minus, f32, "fneg {r:s}, {a:s}");
 
 /// `-a`: the sign bit flipped, also for a NaN.
 #[inline(always)]
@@ -155,27 +152,27 @@ pub fn select(mask: f32, yes: f32, no: f32) -> f32 {
 binary!(sub2, float32x2_t, "fsub {r:v}.2s, {a:v}.2s, {b:v}.2s");
 binary!(mul2, float32x2_t, "fmul {r:v}.2s, {a:v}.2s, {b:v}.2s");
 binary!(div2, float32x2_t, "fdiv {r:v}.2s, {a:v}.2s, {b:v}.2s");
-accumulate!(/// `R(p*q + r)` per lane.
-    fused2, float32x2_t, float32x2_t, "fmla {d:v}.2s, {p:v}.2s, {q:v}.2s");
-accumulate!(/// `R(r - p*q)` per lane.
-    fused_sub2, float32x2_t, float32x2_t, "fmls {d:v}.2s, {p:v}.2s, {q:v}.2s");
+// `R(p*q + r)` per lane.
+accumulate!(fused2, float32x2_t, float32x2_t, "fmla {d:v}.2s, {p:v}.2s, {q:v}.2s");
+// `R(r - p*q)` per lane.
+accumulate!(fused_sub2, float32x2_t, float32x2_t, "fmls {d:v}.2s, {p:v}.2s, {q:v}.2s");
 
 // ---- four lanes ----
 binary!(add4, float32x4_t, "fadd {r:v}.4s, {a:v}.4s, {b:v}.4s");
 binary!(sub4, float32x4_t, "fsub {r:v}.4s, {a:v}.4s, {b:v}.4s");
 binary!(mul4, float32x4_t, "fmul {r:v}.4s, {a:v}.4s, {b:v}.4s");
-accumulate!(/// `R(p*q + r)` per lane.
-    fused4, float32x4_t, float32x4_t, "fmla {d:v}.4s, {p:v}.4s, {q:v}.4s");
-accumulate!(/// `R(r - p*q)` per lane.
-    fused_sub4, float32x4_t, float32x4_t, "fmls {d:v}.4s, {p:v}.4s, {q:v}.4s");
-accumulate!(/// `R(p*q[0] + r)` per lane of p.
-    fused4_lane0, float32x4_t, float32x4_t, "fmla {d:v}.4s, {p:v}.4s, {q:v}.s[0]");
-accumulate!(/// `R(p*q[1] + r)` per lane of p.
-    fused4_lane1, float32x4_t, float32x4_t, "fmla {d:v}.4s, {p:v}.4s, {q:v}.s[1]");
-accumulate!(/// `R(p*q[2] + r)` per lane of p.
-    fused4_lane2, float32x4_t, float32x4_t, "fmla {d:v}.4s, {p:v}.4s, {q:v}.s[2]");
-accumulate!(/// `R(p*q[3] + r)` per lane of p.
-    fused4_lane3, float32x4_t, float32x4_t, "fmla {d:v}.4s, {p:v}.4s, {q:v}.s[3]");
+// `R(p*q + r)` per lane.
+accumulate!(fused4, float32x4_t, float32x4_t, "fmla {d:v}.4s, {p:v}.4s, {q:v}.4s");
+// `R(r - p*q)` per lane.
+accumulate!(fused_sub4, float32x4_t, float32x4_t, "fmls {d:v}.4s, {p:v}.4s, {q:v}.4s");
+// `R(p*q[0] + r)` per lane of p.
+accumulate!(fused4_lane0, float32x4_t, float32x4_t, "fmla {d:v}.4s, {p:v}.4s, {q:v}.s[0]");
+// `R(p*q[1] + r)` per lane of p.
+accumulate!(fused4_lane1, float32x4_t, float32x4_t, "fmla {d:v}.4s, {p:v}.4s, {q:v}.s[1]");
+// `R(p*q[2] + r)` per lane of p.
+accumulate!(fused4_lane2, float32x4_t, float32x4_t, "fmla {d:v}.4s, {p:v}.4s, {q:v}.s[2]");
+// `R(p*q[3] + r)` per lane of p.
+accumulate!(fused4_lane3, float32x4_t, float32x4_t, "fmla {d:v}.4s, {p:v}.4s, {q:v}.s[3]");
 
 /// Rows to columns.
 #[inline(always)]

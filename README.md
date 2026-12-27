@@ -143,19 +143,19 @@ The price: its bits are not those of the types above, a block has 256 samples an
 program must run on other processors too, if its blocks have another length, or if the sound comes in frames. For two equal biquads in a row the module gains
 little with one voice; use its `voices`.
 
-<!-- times of block: PLACE FOR THE FIGURES of `cargo bench --bench times --features block -- --block`
+Nanoseconds for one sample of one voice, measured like the table under [Speed](#speed), with less than one other core busy:
 
-| ns for a sample of one voice | plain | fast | 4 voices | 8 voices |
+| | `plain` | `fast` | 4 voices | 8 voices |
 |---|---|---|---|---|
-| block::biquad | | | | |
-| block::cascade | | | | |
-| block::one_pole | | | | |
-| block::envelope | | | | |
-| block::comb, all taps at one place | | | | |
-| block::comb, taps at many places | | | | |
-| block::curve, one reading | | | | |
+| `block::biquad` | 0.85 | 0.85 | 0.28 | 0.28 |
+| `block::cascade` | 2.03 | 1.98 | 0.55 | 0.40 |
+| `block::one_pole` | 0.32 | 0.28 | 0.13 | 0.13 |
+| `block::envelope` | 1.87 | 1.91 | 0.50 | 0.28 |
+| `block::comb`, all taps at one place | 1.54 | 1.04 | 0.31 | 0.31 |
+| `block::comb`, taps at many places | | | 0.42 | 0.82 |
 
-end of times of block -->
+One reading of a `block::curve` takes 2.2 ns. With one voice `block::one_pole` takes a third of the time of `OnePole` (0.82), and `block::biquad` 0.85 where
+`Biquad` takes 1.00. With 8 voices `Biquad` is the faster one: 0.15 in frames, 0.24 with a buffer for each voice.
 
 ## How it works
 
