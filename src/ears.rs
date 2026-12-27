@@ -146,7 +146,7 @@ where
         let height = if sound { 90.0 - degrees(up / length) } else { 0.0 };
         let turn = if sound && level > 0.0 { degrees(front / level) } else { 0.0 };
         let mut to = [0.0; 18];
-        for (ear, to) in to.chunks_exact_mut(9).enumerate() {
+        for (ear, to) in to.as_chunks_mut::<9>().0.iter_mut().enumerate() {
             // The table is that of the right ear. For the left one the world is mirrored.
             let turn = if (right >= 0.0) == (ear == 1) { turn } else { 360.0 - turn };
             let (ring, place) = ((height + 90.0) / STEP, turn / STEP);
