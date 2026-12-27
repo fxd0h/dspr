@@ -14,6 +14,7 @@
 //! | [`Comb`] | feedback comb: a delay whose output goes back in |
 //! | [`Compressor`], [`Limiter`] | turn loud parts down; keep every sample below a ceiling |
 //! | [`Curve`] | reads values from a drawn curve, such as volume over distance |
+//! | [`block`](https://docs.rs/dspr/latest/dspr/block/index.html) | functions for fixed blocks of 256 samples, quicker for filters of one voice; ARM64 only, with the feature `block` |
 //!
 //! [`how_it_works`] explains the inside with pictures.
 //!
@@ -44,6 +45,8 @@
 //! - on every machine whose `f32` and `f64` follow IEEE 754. The filter design has its own sine and power functions for this reason,
 //!   since those of the system differ. Tested on ARM64 and x86-64.
 //!
+//! The module `block` stands apart: it has other roundings and runs on ARM64 only. What follows is about the types of the crate root.
+//!
 //! Two limits. When a result is not a number (NaN), it is so everywhere, but its bits may differ. And the thread must be in
 //! the default floating-point mode: many audio hosts switch it to "flush to zero", and then results below 1.2e-38 and what comes from
 //! them may differ.
@@ -57,6 +60,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod biquad;
+#[cfg(all(feature = "block", target_arch = "aarch64"))]
+pub mod block;
 #[cfg(feature = "c-api")]
 pub mod c_api;
 mod comb;

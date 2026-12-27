@@ -18,14 +18,14 @@ step "format"
 cargo fmt --check
 
 step "clippy"
-"$cargo" clippy --all-targets --features c-api --quiet -- -D warnings
+"$cargo" clippy --all-targets --features c-api,block --quiet -- -D warnings
 
 step "tests"
-"$cargo" test --features c-api
-"$cargo" test --features c-api --release
+"$cargo" test --features c-api,block
+"$cargo" test --features c-api,block --release
 
 step "documentation"
-RUSTDOCFLAGS="-D warnings" "$cargo" doc --no-deps --features c-api --quiet
+RUSTDOCFLAGS="-D warnings" "$cargo" doc --no-deps --features c-api,block --quiet
 
 step "examples"
 mkdir -p "$out"

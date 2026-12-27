@@ -28,6 +28,22 @@ voices, and two or four vectors go side by side.
 The comb and the delay are different. The comb's output needs a sample that is one delay old, so with a delay of 4 or more it does four
 samples of one voice at once, and each voice may have a delay of its own. A delay that stands still does the same with any length.
 
+## Four samples of one voice at once
+
+The module `block` (ARM64 only) goes another way for one voice. In the formula of a filter the last output can be replaced by its own formula, and so on, until
+four outputs depend only on four new inputs and on what was there before them:
+
+```text
+y[n]   = a x[n] - b y[n-1]
+y[n+1] = a x[n+1] - a b x[n] + b b y[n-1]
+```
+
+The factors, such as `a b`, are computed once for each block. Then one vector step gives four samples, and the wait for the last output comes once in four
+samples. The numbers are the same on paper, but they are rounded at other places, so the bits are not those of `OnePole` and `Biquad`.
+
+Two filters in a row do not gain from this with their rounding rules. There the longest path from one sample to the next is five steps for two samples, and only more
+voices fill the wait.
+
 ## Settings that move
 
 `Svf`, `Gain`, `Delay` and `Mixer` move each setting in a straight line: every sample adds the same step, and the last one takes the target
@@ -53,7 +69,7 @@ multiply-add, which computes `p q + r` with one rounding. Three things usually b
 
 `tests/every_machine.rs` holds hashes of the results. They were written down on ARM64, and x86-64 gives the same.
 
-What stays open: the bits of a result that is not a number, and threads that are not in the default floating-point mode.
+What stays open: the bits of a result that is not a number, and, outside the module `block`, threads that are not in the default floating-point mode.
 
 ## How it is tested
 
@@ -64,6 +80,8 @@ What stays open: the bits of a result that is not a number, and threads that are
 - The curve of the compressor against the formula of its paper, the ceiling of the limiter with noise far above it, and the pitch of a moving
   delay.
 - The state-variable filter with settings that jump through its whole range every few samples: it must not grow loud.
+- The module `block`: all forms against each other and against a model that computes in whole numbers of 128 bits, in 13 floating-point modes: flush to zero,
+  alternate NaN rules, and the four directions of rounding.
 - The C interface against the Rust one, and what it does with null pointers and wrong voices.
 - A counter in place of the memory allocator, which must not move while sound is processed.
 - `tools/faults.py` puts one fault after another into a copy of the library and expects the tests to fail each time.

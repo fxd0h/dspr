@@ -1,5 +1,13 @@
 # Changes
 
+## 0.3.0
+
+The bits of all results of 0.2.0 stay the same.
+
+- New: the module `block`, with the feature `block` and on ARM64 only. Biquad, two equal biquads in a row, one-pole, envelope, comb and curve for blocks of
+  exactly 256 samples, for one voice and for 4 or 8. The bits are not those of the types of the crate root: they follow the rounding rules of 0.0.1.
+- `cargo bench --bench times --features block` measures it too.
+
 ## 0.2.0
 
 The bits of all results of 0.1.0 stay the same.

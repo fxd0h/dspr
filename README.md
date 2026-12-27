@@ -27,6 +27,7 @@ in every block size, for a voice alone or beside others. So a test can compare s
 | [`Delay`](https://docs.rs/dspr/latest/dspr/struct.Delay.html) | delay that may lie between two samples and may move, for vibrato and chorus |
 | [`Comb`](https://docs.rs/dspr/latest/dspr/struct.Comb.html) | feedback comb with any delay, also between two samples |
 | [`Curve`](https://docs.rs/dspr/latest/dspr/struct.Curve.html) | reads values from a drawn curve, such as volume over distance |
+| [`block`](https://docs.rs/dspr/latest/dspr/block/index.html) | functions for blocks of exactly 256 samples, quicker for filters of one voice; [ARM64 only](#blocks-of-256-samples-on-arm64) |
 
 - No allocation, no lock and no wait while sound is processed. Only making a `Comb`, `Delay`, `Limiter` or `Curve` allocates.
 - Every function has a plain form beside the fast one, to read and to test against.
@@ -119,6 +120,43 @@ cargo run --release --example equalize_wav in.wav out.wav
 
 [examples/how_many_voices.rs](https://github.com/fxd0h/dspr/blob/main/examples/how_many_voices.rs) tells how many voices one core of your machine carries.
 
+## Blocks of 256 samples on ARM64
+
+A single voice in a filter mostly waits for its own last output. The module `block`, behind the feature of the same name, puts the formula of the biquad and
+the one-pole into itself, so that four outputs come out of one step. It also has two equal biquads in a row (`cascade`), an envelope, a short comb and a curve.
+`plain` and `fast` do one voice, `voices` does 4 or 8, each in a buffer of its own, and all give the same bits.
+
+```bash
+cargo add dspr --features block
+```
+
+```rust,ignore
+use dspr::{block, design};
+
+let low_pass = design::low_pass(48000.0, 1000.0, design::FLAT);
+let mut state = [0.0; 4];                       // the memory of the filter is yours to keep
+let mut sound = [0.5f32; 256];
+block::biquad::fast(&mut sound, &low_pass, &mut state);
+```
+
+The price: its bits are not those of the types above, a block has 256 samples and no other number, and it exists on ARM64 only. Take the types above if a
+program must run on other processors too, if its blocks have another length, or if the sound comes in frames. For two equal biquads in a row the module gains
+little with one voice; use its `voices`.
+
+Nanoseconds for one sample of one voice, measured like the table under [Speed](#speed), with less than one other core busy:
+
+| | `plain` | `fast` | 4 voices | 8 voices |
+|---|---|---|---|---|
+| `block::biquad` | 0.85 | 0.85 | 0.28 | 0.28 |
+| `block::cascade` | 2.03 | 1.98 | 0.55 | 0.40 |
+| `block::one_pole` | 0.32 | 0.28 | 0.13 | 0.13 |
+| `block::envelope` | 1.87 | 1.91 | 0.50 | 0.28 |
+| `block::comb`, all taps at one place | 1.54 | 1.04 | 0.31 | 0.31 |
+| `block::comb`, taps at many places | | | 0.42 | 0.82 |
+
+One reading of a `block::curve` takes 2.2 ns. With one voice `block::one_pole` takes a third of the time of `OnePole` (0.82), and `block::biquad` 0.85 where
+`Biquad` takes 1.00. With 8 voices `Biquad` is the faster one: 0.15 in frames, 0.24 with a buffer for each voice.
+
 ## How it works
 
 <img src="https://raw.githubusercontent.com/fxd0h/dspr/main/docs/assets/block.svg" alt="A block of frames goes through the fast or the plain form; settings and memory belong to each voice, and both forms leave the same bits" width="100%">
@@ -182,6 +220,8 @@ Measure on your own machine with `cargo bench --bench times`.
 
 ## Limits
 
+- The module `block` runs on ARM64 only and has bits of its own. In exchange its forms agree in every floating-point mode, also with "flush to zero".
+  The other lines here are about the types of the crate root.
 - The promise about the bits holds in the default floating-point mode. Many audio hosts switch their thread to "flush to zero"; then
   results below 1.2e-38, and what comes from them, may differ.
 - Where a result is not a number (NaN), it is so everywhere, but its bits may differ.
@@ -203,8 +243,9 @@ to find each of them. GitHub runs the tests on macOS, Linux and Windows.
 ## Where it comes from
 
 dspr began as five functions of another program. Their rounding rules followed a description of an existing sound engine, written down as
-formulas. Three of those rules are still here: the step of the envelope, the interpolation of the comb, and the reading of the curve. The
-biquad, the one-pole and all the rest were worked out anew. The code was written from formulas, in large part by Claude, an AI model;
+formulas. Three of those rules are still in the types of the crate root: the step of the envelope, the interpolation of the comb, and the reading of the
+curve. Their biquad, their one-pole and all the rest were worked out anew. The module `block` goes back to that description: all its functions, the cascade
+too, round as it says. The code was written from formulas, in large part by Claude, an AI model;
 no code of others was copied.
 
 Formulas come from these texts, named again where they are used: Robert Bristow-Johnson, "Cookbook formulae for audio EQ biquad filter

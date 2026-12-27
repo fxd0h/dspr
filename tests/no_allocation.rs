@@ -88,3 +88,34 @@ fn processing_does_not_allocate() {
     all::<8>();
     all::<16>();
 }
+
+#[cfg(all(feature = "block", target_arch = "aarch64"))]
+#[test]
+fn block_functions_do_not_allocate() {
+    use dspr::block::{biquad, cascade, comb, curve, envelope, one_pole};
+    let c = design::low_pass(48000.0, 100.0, 1.0);
+    let level = envelope::Settings { attack: 0.9, release: 0.99, floor: 0.0 };
+    let (points, controls) = ([[0.0, 0.0], [0.5, 0.2], [1.0, 1.0]], [[0.2, 0.1], [0.8, 0.2]]);
+    let (mut x, mut s, mut rings) = ([[0.5f32; 256]; 8], [[0.0f32; 4]; 8], [[0u16; 8]; 8]);
+    let count = calls(|| {
+        biquad::plain(&mut x[0], &c, &mut s[0]);
+        biquad::fast(&mut x[0], &c, &mut s[0]);
+        biquad::voices(x.each_mut(), &[c; 8], s.each_mut());
+        cascade::plain(&mut x[0], &c, &mut s[0]);
+        cascade::fast(&mut x[0], &c, &mut s[0]);
+        cascade::voices(x.each_mut(), &[c; 8], s.each_mut());
+        one_pole::plain(&mut x[0], 0.1, -0.9, &mut s[0]);
+        one_pole::fast(&mut x[0], 0.1, -0.9, &mut s[0]);
+        one_pole::voices(x.each_mut(), &[0.1; 8], &[-0.9; 8], s.each_mut());
+        envelope::plain(&mut x[0], &level, &mut s[0]);
+        envelope::fast(&mut x[0], &level, &mut s[0]);
+        envelope::voices(x.each_mut(), &[level; 8], s.each_mut());
+        comb::plain(&mut x[0], 2.5, 0.5, &mut rings[0]);
+        comb::fast(&mut x[0], 2.5, 0.5, &mut rings[0]);
+        comb::voices(x.each_mut(), &[2.5; 8], &[0.5; 8], rings.each_mut());
+        comb::voices(x.each_mut(), &std::array::from_fn(|v| v as f32), &[0.5; 8], rings.each_mut());
+        let curve = curve::Curve::new(&points, &controls).unwrap();
+        x[0][0] = curve::plain(&curve, 0.3) + curve::fast(&curve, 0.3) + curve::arc(points[0], controls[0], points[1], 0.3);
+    });
+    assert_eq!(count, 0);
+}

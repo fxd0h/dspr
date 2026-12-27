@@ -5,6 +5,8 @@
 //! nanoseconds: the median of 31 rounds, with the smallest and the largest. All cases take turns in each round. The effects of dspr work in place, so
 //! their times hold a copy of the input too. On a Mac the biquads of Apple's Accelerate stand beside them, and the crate `biquad`
 //! everywhere. Close other programs first.
+//!
+//! With `--features block` on ARM64 the functions of the module `block` are measured too. `-- --block` leaves out all that has no counterpart there.
 
 use dspr::design::{self, SvfCoefficients};
 use dspr::*;
@@ -138,6 +140,90 @@ where
     });
 }
 
+/// The module `block`, and beside it what the types of the crate root need for the same work.
+#[cfg(all(feature = "block", target_arch = "aarch64"))]
+mod blocks {
+    use super::*;
+    use dspr::block::{biquad, cascade, comb, curve, envelope, one_pole, Block};
+    use std::array::from_fn;
+
+    fn input<const N: usize>(level: bool) -> [Block; N] {
+        let voice = |v| noise::<1>(v as u32 + 1).as_flattened().try_into().unwrap();
+        let sound: [Block; N] = from_fn(voice);
+        // An envelope gets levels.
+        sound.map(|x| if level { x.map(f32::abs) } else { x })
+    }
+
+    fn case<const N: usize, S: 'static>(
+        cases: &mut Cases,
+        name: &str,
+        level: bool,
+        mut state: [S; N],
+        mut call: impl FnMut([&mut Block; N], [&mut S; N]) + 'static,
+    ) {
+        let (input, mut sound) = (input::<N>(level), input::<N>(level));
+        cases.add(name, N, move || {
+            sound.copy_from_slice(black_box(&input));
+            call(black_box(&mut sound).each_mut(), state.each_mut());
+        });
+    }
+
+    fn many<const N: usize>(cases: &mut Cases) {
+        let c = [design::low_pass(RATE, 3000.0, 1.0); N];
+        case(cases, "block::biquad, voices", false, [[0.0; 4]; N], move |x, s| biquad::voices(x, black_box(&c), s));
+        case(cases, "block::cascade, voices", false, [[0.0; 4]; N], move |x, s| cascade::voices(x, black_box(&c), s));
+        let (a, b) = ([0.04; N], [-0.96; N]);
+        case(cases, "block::one_pole, voices", false, [[0.0; 4]; N], move |x, s| one_pole::voices(x, black_box(&a), black_box(&b), s));
+        let settings = [SETTINGS; N];
+        case(cases, "block::envelope, voices", true, [[0.0; 4]; N], move |x, s| envelope::voices(x, black_box(&settings), s));
+        let (taps, gains) = ([5.5; N], [0.5; N]);
+        case(cases, "block::comb, voices, one place", false, [[0; 8]; N], move |x, s| _ = black_box(comb::voices(x, black_box(&taps), &gains, s)));
+        let taps: [f32; N] = from_fn(|v| v as f32 % 8.0 + 0.5);
+        case(cases, "block::comb, voices, many places", false, [[0; 8]; N], move |x, s| _ = black_box(comb::voices(x, black_box(&taps), &gains, s)));
+    }
+
+    /// 10 ms up and 100 ms down at 48 kHz.
+    const SETTINGS: envelope::Settings = envelope::Settings { attack: 0.990_451_7, release: 0.999_041, floor: 1e-17 };
+
+    pub fn add(cases: &mut Cases) {
+        let c = design::low_pass(RATE, 3000.0, 1.0);
+        case(cases, "block::biquad, plain", false, [[0.0; 4]], move |[x], [s]| biquad::plain(x, black_box(&c), s));
+        case(cases, "block::biquad, fast", false, [[0.0; 4]], move |[x], [s]| biquad::fast(x, black_box(&c), s));
+        case(cases, "block::cascade, plain", false, [[0.0; 4]], move |[x], [s]| cascade::plain(x, black_box(&c), s));
+        case(cases, "block::cascade, fast", false, [[0.0; 4]], move |[x], [s]| cascade::fast(x, black_box(&c), s));
+        case(cases, "block::one_pole, plain", false, [[0.0; 4]], |[x], [s]| one_pole::plain(x, black_box(0.04), black_box(-0.96), s));
+        case(cases, "block::one_pole, fast", false, [[0.0; 4]], |[x], [s]| one_pole::fast(x, black_box(0.04), black_box(-0.96), s));
+        case(cases, "block::envelope, plain", true, [[0.0; 4]], |[x], [s]| envelope::plain(x, black_box(&SETTINGS), s));
+        case(cases, "block::envelope, fast", true, [[0.0; 4]], |[x], [s]| envelope::fast(x, black_box(&SETTINGS), s));
+        case(cases, "block::comb, plain", false, [[0; 8]], |[x], [s]| _ = black_box(comb::plain(x, black_box(5.5), 0.5, s)));
+        case(cases, "block::comb, fast", false, [[0; 8]], |[x], [s]| _ = black_box(comb::fast(x, black_box(5.5), 0.5, s)));
+        for (name, read) in [("block::curve, plain", curve::plain as fn(&curve::Curve, f32) -> f32), ("block::curve, fast", curve::fast)] {
+            case(cases, name, true, [()], move |[x], _| {
+                let curve = curve::Curve::new(black_box(&[[0.0, 1.0], [0.3, 0.5], [1.0, 0.0]]), black_box(&[[0.1, 0.4], [0.5, 0.05]])).unwrap();
+                x.iter_mut().for_each(|x| *x = read(&curve, *x));
+            });
+        }
+        many::<4>(cases);
+        many::<8>(cases);
+        two_in_turn::<1>(cases);
+        two_in_turn::<4>(cases);
+        two_in_turn::<8>(cases);
+    }
+
+    /// The nearest thing to the cascade among the types of the crate root.
+    fn two_in_turn<const N: usize>(cases: &mut Cases)
+    where
+        Voices: Width<N>,
+    {
+        let (input, mut planes) = (input::<N>(false), input::<N>(false));
+        let mut two = [0; 2].map(|_| Biquad::<N>::new(design::low_pass(RATE, 3000.0, 1.0)));
+        cases.add("Biquad, two in turn, planar", N, move || {
+            planes.copy_from_slice(black_box(&input));
+            two.iter_mut().for_each(|biquad| biquad.process_planar(black_box(&mut planes).each_mut().map(|p| p.as_mut_slice())));
+        });
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod accelerate {
     use super::*;
@@ -228,6 +314,17 @@ mod accelerate {
 
 fn main() {
     let mut cases = Cases::default();
+    #[cfg(all(feature = "block", target_arch = "aarch64"))]
+    {
+        blocks::add(&mut cases);
+        if std::env::args().any(|arg| arg == "--block") {
+            effects::<1>(&mut cases);
+            effects::<4>(&mut cases);
+            effects::<8>(&mut cases);
+            cases.0.retain(|case| ["block", "Biquad", "OnePole", "Envelope", "Comb, 2.5"].iter().any(|name| case.name.starts_with(name)));
+            return cases.run();
+        }
+    }
     #[cfg(target_os = "macos")]
     accelerate::add(&mut cases);
     {
