@@ -4,7 +4,7 @@
 use crate::design::limited;
 use crate::kernel::{half_band, stay, Blend, Family, Kernel, Span, ONE};
 use crate::lanes::{fused, run, Lanes, Voices, Width, Work};
-use crate::resampler::{filtered, follow, one_table, put, spanned, steady, steps, Stride, Walk, PART, SIDE};
+use crate::resampler::{any_table, filtered, follow, one_table, put, spanned, steady, steps, Stride, Walk, PART, SIDE};
 use crate::Quality;
 use std::sync::Arc;
 
@@ -393,10 +393,18 @@ fn go<const V: usize>(octave: &Octave, recordings: &[&Recording; V], walk: &mut 
             let mut second = [0.0f32; SIDE * PART];
             let second = &mut second[..out.len()];
             let (x, mut stride) = begin(level + 1, octave.family.first_taps);
-            one_table::<V>(&octave.family.first, octave.family.first_taps, x, &mut stride, moving, second);
+            if moving {
+                any_table::<V, true>(&octave.family.first, octave.family.first_taps, x, &mut stride, second);
+            } else {
+                any_table::<V, false>(&octave.family.first, octave.family.first_taps, x, &mut stride, second);
+            }
             let (x, mut stride) = begin(level, octave.taps);
             low_bits = stride.place;
-            one_table::<V>(&octave.last, octave.taps, x, &mut stride, moving, out);
+            if moving {
+                any_table::<V, true>(&octave.last, octave.taps, x, &mut stride, out);
+            } else {
+                any_table::<V, false>(&octave.last, octave.taps, x, &mut stride, out);
+            }
             end = stride;
             let mut speed = lead.speed;
             for (frame, second) in out.as_chunks_mut::<V>().0.iter_mut().zip(second.as_chunks::<V>().0) {

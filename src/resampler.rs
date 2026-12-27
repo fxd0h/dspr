@@ -655,6 +655,16 @@ pub(crate) fn one_table<const V: usize>(kernel: &Kernel, taps: usize, x: [&[f32]
     }
 }
 
+/// The same as `one_table` in one form for all lengths. `one_table` once more at each place that needs a table would make the program large and slow to compile.
+#[inline(always)]
+pub(crate) fn any_table<const V: usize, const MOVING: bool>(kernel: &Kernel, taps: usize, x: [&[f32]; V], stride: &mut Stride, out: &mut [f32]) {
+    if V > 1 || cfg!(target_arch = "x86_64") {
+        together::<V, MOVING>(kernel, taps, x, stride, out);
+    } else {
+        alone::<MOVING, false>(kernel, taps, x[0], stride, out);
+    }
+}
+
 /// One output of `V` voices at the same place and speed, or of one, with a filter between two tables. Several outputs side by side were no faster.
 #[allow(clippy::needless_range_loop)] // As above.
 #[inline(always)]
@@ -705,7 +715,7 @@ pub(crate) fn steady<const V: usize>(family: &Family, span: &Span, blend: &mut B
     let mut ahead = *stride;
     let places = (0..out.len() / V).map(|_| ahead.next::<false>().1);
     let kernel = blend.with(&family.tables(span), places);
-    one_table::<V>(kernel, span.taps, x, stride, false, out);
+    any_table::<V, false>(kernel, span.taps, x, stride, out);
 }
 
 /// One voice in a straight line or a curve through its last two or four samples.
