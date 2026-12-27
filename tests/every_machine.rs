@@ -175,11 +175,11 @@ fn the_bits_are_the_written_ones() {
         ("compressor", 0x61c996774d558288),
         ("limiter", 0xd61c99eb12edee0e),
         ("mixer", 0x78c9de23158be749),
-        ("all-pass", 1),
-        ("reverb", 1),
-        ("resampler", 1),
-        ("head", 1),
-        ("space", 1),
+        ("all-pass", 0x6bd9603d9931245b),
+        ("reverb", 0x85306be24905c088),
+        ("resampler", 0x0ba72acc18cdbf06),
+        ("head", 0xa54856f0d80c7c0f),
+        ("space", 0x958cd5eb4df3613c),
     ];
     for (f, w) in found.iter().zip(written) {
         println!("{:<10} {:#018x} {}", f.0, f.1, if f.1 == w.1 { "as written" } else { "NOT as written" });
