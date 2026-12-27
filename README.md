@@ -24,12 +24,18 @@ in every block size, for a voice alone or beside others. So a test can compare s
 | [`Compressor`](https://docs.rs/dspr/latest/dspr/struct.Compressor.html) | turns loud parts down, with a soft knee, each voice alone or all together |
 | [`Limiter`](https://docs.rs/dspr/latest/dspr/struct.Limiter.html) | keeps every sample at or below a ceiling; it hears a peak before it lets it out |
 | [`Gain`](https://docs.rs/dspr/latest/dspr/struct.Gain.html), [`Mixer`](https://docs.rs/dspr/latest/dspr/struct.Mixer.html) | volume of each voice, and the way into a stereo sum, both moving without clicks |
+| [`Matrix`](https://docs.rs/dspr/latest/dspr/struct.Matrix.html) | the same into 1 or any other number of outputs, with a gain for each voice in each |
+| [`Resampler`](https://docs.rs/dspr/latest/dspr/struct.Resampler.html) | plays each voice at its own speed, which may move: other sample rates, other pitches; loops |
+| [`samples`](https://docs.rs/dspr/latest/dspr/samples/index.html) | from and to whole numbers of 16 and 24 bits |
+| [`space`](https://docs.rs/dspr/latest/dspr/space/index.html) | volume over distance, Doppler effect, and the direction of a sound for a listener who turns |
+| [`Ears`](https://docs.rs/dspr/latest/dspr/struct.Ears.html), [`Head`](https://docs.rs/dspr/latest/dspr/struct.Head.html) | voices around a listener with headphones: with height, front and back, or left and right only |
+| [`Reverb`](https://docs.rs/dspr/latest/dspr/struct.Reverb.html), [`AllPass`](https://docs.rs/dspr/latest/dspr/struct.AllPass.html) | a room for each voice, and the all-pass with a delay that such rooms are made of |
 | [`Delay`](https://docs.rs/dspr/latest/dspr/struct.Delay.html) | delay that may lie between two samples and may move, for vibrato and chorus |
 | [`Comb`](https://docs.rs/dspr/latest/dspr/struct.Comb.html) | feedback comb with any delay, also between two samples |
 | [`Curve`](https://docs.rs/dspr/latest/dspr/struct.Curve.html) | reads values from a drawn curve, such as volume over distance |
 | [`block`](https://docs.rs/dspr/latest/dspr/block/index.html) | functions for blocks of exactly 256 samples, quicker for filters of one voice; [ARM64 only](#blocks-of-256-samples-on-arm64) |
 
-- No allocation, no lock and no wait while sound is processed. Only making a `Comb`, `Delay`, `Limiter` or `Curve` allocates.
+- No allocation, no lock and no wait while sound is processed. Only making an effect with a delay line or a table allocates.
 - Every function has a plain form beside the fast one, to read and to test against.
 - No dependencies. Usable from C, C++ and Swift.
 
@@ -102,6 +108,33 @@ for _ in 0..50 {
 }
 assert!(block.iter().flatten().all(|x| x.abs() <= 0.8913)); // -1 dB
 ```
+
+Two sounds that play at other speeds, one of them in a loop, into a room and around a listener with headphones:
+
+```rust
+use dspr::{space, Ears, Effect, Looped, Model, Quality, Resampler, Reverb, ReverbSettings};
+
+let engine: Vec<f32> = (0..480).map(|n| (n as f32 * 0.0131).sin()).collect();
+let mut speeds = Resampler::<2>::new(Quality::Good, 1.0);
+speeds.move_to(0, 1.3, 4800);                   // the first voice rises to 1.3 times its pitch in 0.1 s
+let mut ears = Ears::<2>::new(48000.0, Model::Ku100);
+let mut room = Reverb::<2>::new(48000.0, 1.0, 0.01, ReverbSettings::default());
+
+let sounds = [Looped { sound: &engine, start: 0, end: 480 }, Looped::once(&engine)];
+let (mut at, mut voices, mut stereo) = ([0; 2], [[0.0f32; 2]; 256], [[0.0f32; 2]; 256]);
+let (looks, up) = ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]); // the listener's head; give its turn for every block if it is known
+for block in 0..100 {
+    speeds.process_loops(&sounds, &mut at, &mut voices);
+    let bird = [2.0, 5.0 - block as f64 / 10.0, 4.0];
+    ears.move_to(0, space::direction([0.0; 3], looks, up, bird), 0.5, 256);
+    stereo.fill([0.0; 2]);
+    ears.add(&voices, &mut stereo);
+    room.process(&mut voices);                  // now the reverb of both voices alone
+}
+assert!(stereo.iter().flatten().any(|y| *y != 0.0));
+```
+
+[examples/around.rs](https://github.com/fxd0h/dspr/blob/main/examples/around.rs) writes a file to hear `Ears` with headphones.
 
 From C, C++ and Swift: see [docs/c-api.md](https://github.com/fxd0h/dspr/blob/main/docs/c-api.md).
 
@@ -229,11 +262,16 @@ Measure on your own machine with `cargo bench --bench times`.
 - On Intel and AMD processors, numbers below 1.2e-38 can make a filter much slower while its sound dies away. dspr does not remove them.
 - The filters use `f32`. At 48 kHz a `Biquad` low-pass at 20 Hz can miss its gain by 0.1 dB, and at 5 Hz by 2 dB. `Svf` does not have this
   fault.
-- New settings of `Biquad`, `OnePole`, `Envelope`, `Comb`, `Compressor` and `Limiter` take effect at once. `Svf`, `Gain`, `Delay` and `Mixer` can
-  move to theirs.
+- New settings of `Biquad`, `OnePole`, `Envelope`, `Comb`, `Compressor` and `Limiter` take effect at once. `Svf`, `Gain`, `Delay`, `Mixer`,
+  `Matrix`, `Resampler`, `Reverb`, `Head` and `Ears` can move to theirs.
 - The compressor and the limiter look at the samples, not at the wave between them, whose peaks can be higher.
-- There is no Fourier transform, no convolution reverb and no change of the sample rate. For these see the crates
-  [realfft](https://crates.io/crates/realfft) and [rubato](https://crates.io/crates/rubato).
+- There is no Fourier transform and no convolution reverb. For the first see the crate [realfft](https://crates.io/crates/realfft).
+- The filter of a `Resampler` is made for one fastest speed. Above it high tones fold back. `Linear` and `Cubic` have no such filter. The largest error of any quality is
+  in the documentation of [`Quality`](https://docs.rs/dspr/latest/dspr/enum.Quality.html).
+- `Ears` uses the measured heads of two dummies. No head fits everybody, and with headphones front, back and height are what listeners mistake most. How
+  well it works has been compared with the measurements, not with listeners. `Head` is a ball: it knows left and right only.
+- `samples` rounds to the nearest number and adds no dither. The matrix in C has 1, 2, 4, 6 or 8 outputs.
+- The size of a `Reverb` belongs to all its voices and cannot change while it runs.
 
 ## Checks
 
@@ -246,12 +284,17 @@ dspr began as five functions of another program. Their rounding rules followed a
 formulas. Three of those rules are still in the types of the crate root: the step of the envelope, the interpolation of the comb, and the reading of the
 curve. Their biquad, their one-pole and all the rest were worked out anew. The module `block` goes back to that description: all its functions, the cascade
 too, round as it says. The code was written from formulas, in large part by Claude, an AI model;
-no code of others was copied.
+no code of others was copied. The tables of `Ears` are worked out from the SADIE II database, Copyright 2018, University of York, under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), by `tools/ears.py`; C. Armstrong, L. Thresh, D. Murphy and G. Kearney, "A Perceptual
+Evaluation of Individual and Non-Individual HRTFs: A Case Study of the SADIE II Database".
 
 Formulas come from these texts, named again where they are used: Robert Bristow-Johnson, "Cookbook formulae for audio EQ biquad filter
 coefficients"; Andrew Simper, "Solving the continuous SVF equations using trapezoidal integration and equivalent currents"; D. Giannoulis, M.
 Massberg and J. D. Reiss, "Digital Dynamic Range Compressor Design"; S. Boldo and G. Melquiond, "Emulation of a FMA and correctly rounded
-sums".
+sums"; J. O. Smith and P. Gossett, "A Flexible Sampling-Rate Conversion Method"; M. R. Schroeder, "Natural Sounding Artificial Reverberation"; J.-M. Jot and A.
+Chaigne, "Digital delay networks for designing artificial reverberators"; J. Dattorro, "Effect Design, Part 1"; C. P. Brown and R. O. Duda, "A Structural Model for Binaural
+Sound Synthesis"; D. J. Kistler and F. L. Wightman, "A model of head-related transfer functions based on principal components analysis and minimum-phase
+reconstruction".
 
 ## Contributing
 

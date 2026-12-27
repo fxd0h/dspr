@@ -57,6 +57,15 @@ the mean of the last L of those. The mean moves in a straight line toward a peak
 kept as two halves, one for the block of L samples that is under way and one for the block before, so the work for a sample does not grow
 with L, and rounding errors cannot pile up.
 
+## Voices around the listener
+
+A measured head gives a response of a few hundred numbers for each direction and ear. To run it for each voice costs as many steps. `Ears` takes each response apart: a delay, and a
+weighted sum of eight filters which are the same for all directions. The voices are then delayed, weighted and added up into eight sums for each ear, and only these go through the
+filters. So the filters cost the same for one voice and for sixteen.
+
+Eight filters were chosen because they bring the error (1.3 and 1.5 dB) down to the difference between the two ears of the same dummy (1.6 and 1.5 dB). Four would leave
+2.1 dB, sixteen 0.5 dB before the grid of directions adds its part.
+
 ## Why the bits are the same
 
 IEEE 754 says exactly what an addition, a multiplication, a division and a square root give, to the last bit. It says the same for the fused
@@ -82,6 +91,10 @@ What stays open: the bits of a result that is not a number, and, outside the mod
 - The state-variable filter with settings that jump through its whole range every few samples: it must not grow loud.
 - The module `block`: all forms against each other and against a model that computes in whole numbers of 128 bits, in 13 floating-point modes: flush to zero,
   alternate NaN rules, and the four directions of rounding.
+- The resampler with tones: their level, all that does not belong to them, and what folds back; and against its own kernel, computed for each place.
+- Loops against the same loop written out, and all whole numbers of 16 and 24 bits there and back.
+- The reverb's time at low and high tones, its density, its level, and the likeness of its two sides.
+- `Head` against the formulas of its paper; `Ears` for left and right, front and back, and the notch that climbs with the height; moves of all of them for clicks.
 - The C interface against the Rust one, and what it does with null pointers and wrong voices.
 - A counter in place of the memory allocator, which must not move while sound is processed.
 - `tools/faults.py` puts one fault after another into a copy of the library and expects the tests to fail each time.

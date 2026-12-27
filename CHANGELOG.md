@@ -1,5 +1,17 @@
 # Changes
 
+## 0.4.0
+
+The bits of all results of 0.3.0 stay the same.
+
+- New: `Resampler`, for other sample rates and pitches, with a speed that may move, loops, and five qualities.
+- New: `Matrix`, from N voices to any number of outputs. `Mixer` is now its form for two; programs need no change.
+- New: `samples`, from and to whole numbers of 16 and 24 bits.
+- New: `space`, for the volume over a distance, the Doppler effect and the direction of a sound.
+- New: `AllPass` and `Reverb`.
+- New: `Head` and `Ears`, for voices around a listener with headphones. The numbers of `Ears` come from the SADIE II database.
+- All of them have a C interface.
+
 ## 0.3.0
 
 The bits of all results of 0.2.0 stay the same.

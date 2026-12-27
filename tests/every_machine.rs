@@ -191,7 +191,7 @@ fn the_bits_are_the_written_ones() {
         ("reverb", 0x85306be24905c088),
         ("resampler", 0x0ba72acc18cdbf06),
         ("head", 0xa54856f0d80c7c0f),
-        ("ears", 1),
+        ("ears", 0xce371bde8d7837d8),
         ("space", 0x958cd5eb4df3613c),
     ];
     for (f, w) in found.iter().zip(written) {
