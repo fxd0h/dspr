@@ -241,6 +241,38 @@ Nanoseconds for one sample of one voice: the median of 31 rounds, on one core of
 | Comb, 2.5 samples | 1.41 | 0.83 | 0.74 | 0.69 | 0.93 |
 <!-- end of times -->
 
+What came with 0.4 was measured on another machine: one core of an Apple M5 Pro (Rust 1.99) at 4.0 to 4.3 GHz, while other programs used about 7 of its cores, median of 31 rounds.
+The same unit; do not compare these numbers closely with those above.
+
+| 0.4 | 1 voice | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| Resampler, Linear | 1.53 | 1.53 | 1.52 | 1.54 | 1.55 |
+| Resampler, Cubic | 2.08 | 2.35 | 2.36 | 2.38 | 2.39 |
+| Resampler, Quick | 2.58 | 2.71 | 2.71 | 2.68 | 2.69 |
+| Resampler, Good | 3.43 | 3.54 | 3.47 | 3.48 | 3.55 |
+| Resampler, Fine | 8.19 | 8.41 | 8.37 | 8.30 | 8.37 |
+| Resampler, Good, twice as fast | 4.81 | 4.96 | 4.83 | 4.94 | 4.97 |
+| Matrix, to 1 | 0.56 | 0.32 | 0.18 | 0.09 | 0.06 |
+| Matrix, to 6 | 0.91 | 0.84 | 0.60 | 0.45 | 0.35 |
+| AllPass, 1000 samples | 0.28 | 0.33 | 0.33 | 0.39 | 0.38 |
+| Reverb | 14.40 | 6.90 | 3.81 | 3.70 | 3.90 |
+| Head | 2.08 | 1.61 | 1.46 | 1.33 | 1.22 |
+| Head, moving | 8.45 | 8.05 | 7.77 | 7.75 | 7.71 |
+| Ears | 23.14 | 12.23 | 6.99 | 4.46 | 3.10 |
+| Ears, moving | 27.43 | 16.77 | 11.39 | 8.79 | 7.41 |
+
+A resampler costs the same for each voice, since each has a place of its own. The filters of `Ears` run once for all its voices, so one voice alone is dear: 16 voices in
+one call take twice the time of one.
+
+| one sample | |
+|---|---|
+| `samples::from_i16` | 0.05 |
+| `samples::to_i16` | 0.32 |
+| `samples::from_i24` | 0.25 |
+| `samples::to_i24` | 0.42 |
+| `samples::from_i24_in_32` | 0.06 |
+| `samples::to_i24_in_32` | 0.31 |
+
 Measure on your own machine with `cargo bench --bench times`.
 
 ## Where it runs

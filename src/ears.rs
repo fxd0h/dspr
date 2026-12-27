@@ -227,6 +227,20 @@ struct Add<'a, const N: usize>(&'a mut Ears<N>, &'a [[f32; N]], &'a mut [[f32; 2
 
 type Eight = [F4; 2];
 
+/// The sum of the eight filters for `K` outputs side by side, so that none waits for its own sum. `buses` begins with the oldest frame that the first one needs.
+#[inline(always)]
+fn filtered<const K: usize>(filters: &[[f32; 8]], buses: &[[f32; 8]]) -> [f32; K] {
+    let mut s = [Eight::splat(0.0); K];
+    // From the newest frame back: the window for all K outputs goes one frame down for each tap.
+    for (f, frames) in filters.iter().zip(buses[..filters.len() - 1 + K].windows(K).rev()) {
+        let f = Eight::load(f);
+        for k in 0..K {
+            s[k] = f.fused(Eight::load(&frames[k]), s[k]);
+        }
+    }
+    s.map(|s| s.sum())
+}
+
 impl<const N: usize> Work for Add<'_, N>
 where
     Voices: Width<N>,
@@ -279,20 +293,14 @@ where
                         }
                     }
                 }
-                // Four outputs side by side, so that none waits for its own sum.
-                for (n, sum) in sum.chunks_mut(4).enumerate() {
-                    let mut s = [Eight::splat(0.0); 4];
-                    let wide = sum.len();
-                    let frames = &buses[4 * n..][..past + wide];
-                    for (t, f) in filters.iter().enumerate() {
-                        let f = Eight::load(f);
-                        for (k, s) in s[..wide].iter_mut().enumerate() {
-                            *s = f.fused(Eight::load(&frames[past + k - t]), *s);
-                        }
-                    }
-                    for (sum, s) in sum.iter_mut().zip(s) {
-                        sum[ear] += s.sum();
-                    }
+                let (fours, rest) = sum.as_chunks_mut::<4>();
+                let done = 4 * fours.len();
+                for (n, four) in fours.iter_mut().enumerate() {
+                    let y = filtered::<4>(filters, &buses[4 * n..]);
+                    four.iter_mut().zip(y).for_each(|(sum, y)| sum[ear] += y);
+                }
+                for (n, sum) in rest.iter_mut().enumerate() {
+                    sum[ear] += filtered::<1>(filters, &buses[done + n..])[0];
                 }
                 buses.copy_within(count..count + past, 0);
             }
