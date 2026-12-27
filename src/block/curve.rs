@@ -55,6 +55,8 @@ impl<'a> Curve<'a> {
 
     /// The right end of the segment that holds `q`: the first point right of `q`, else the last point at `q`, else point 1. With two points or
     /// more it is a point; with one it is not.
+    // The number of the point is the answer, not only the way to it.
+    #[allow(clippy::needless_range_loop)]
     #[inline(always)]
     fn segment_end(&self, q: f32) -> usize {
         for j in 1..self.points.len() {
@@ -125,6 +127,7 @@ pub fn plain(curve: &Curve, x: f32) -> f32 {
 ///
 /// The corner cases of the abscissa are a branch that is practically never taken, so that the division does not wait for them. Three points, the
 /// usual count, find their segment without a branch.
+#[inline]
 pub fn fast(curve: &Curve, x: f32) -> f32 {
     let Curve { points, controls } = *curve;
     let count = points.len();
