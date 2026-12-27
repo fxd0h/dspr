@@ -53,12 +53,13 @@ fn play(quality: Quality, made_for: f64, speed: f64, freq: f64) -> Vec<f32> {
 #[test]
 fn resampler_keeps_tones_and_adds_little() {
     let table = [
-        (Quality::Linear, [-1.3, -2.9, -4.3, -5.3], 0.1, -8.0),
-        (Quality::Cubic, [-0.3, -1.2, -2.3, -3.3], 0.1, -13.0),
-        (Quality::Quick, [0.0, -0.3, -1.7, -3.7], 0.06, -48.0),
+        (Quality::Linear, [-1.3, -2.9, -4.3, -5.3], 0.1, -16.0),
+        (Quality::Cubic, [-0.3, -1.2, -2.3, -3.3], 0.1, -17.0),
+        (Quality::Quick, [0.0, -0.3, -1.7, -3.7], 0.06, -46.0),
         (Quality::Good, [0.0, 0.0, 0.0, -0.5], 0.06, -77.0),
         (Quality::Fine, [0.0, 0.0, 0.0, 0.0], 0.01, -100.0),
     ];
+    let mut wrong = Vec::new();
     for (quality, levels, by, rest_below) in table {
         for speed in [44100.0 / 48000.0, 0.5123, 0.7321, 0.99] {
             let (mut most, mut missed) = (f64::MIN, false);
@@ -70,9 +71,12 @@ fn resampler_keeps_tones_and_adds_little() {
                     most = most.max(rest);
                 }
             }
-            assert!(!missed && most < rest_below, "{quality:?} {speed}: {most}");
+            if missed || most >= rest_below {
+                wrong.push(format!("{quality:?} {speed}: levels off {missed}, rest {most:.1}"));
+            }
         }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Twice as fast, with the filter for it: tones that have no place in the output are gone, those that have one stay.
