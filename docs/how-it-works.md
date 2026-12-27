@@ -103,7 +103,7 @@ What stays open: the bits of a result that is not a number, and, outside the mod
 - One voice made new in the middle of the sound, against a run that was left alone and against a new effect.
 - A counter in place of the memory allocator, which must not move while sound is processed.
 - `tools/faults.py` puts one fault after another into a copy of the library and expects the tests to fail each time. On GitHub the faults are shared
-  among eight runs side by side, and one more run checks that all were found and that every test was made to fail.
+  among twelve runs side by side, and one more run checks that all were found and that every test was made to fail.
 
 <!-- SPDX-License-Identifier: GPL-3.0-only
      Copyright (C) 2026 fxd0h <weimaraner@gmail.com> -->
