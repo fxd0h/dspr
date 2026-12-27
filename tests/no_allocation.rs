@@ -52,6 +52,7 @@ where
     let mut resampler = Resampler::<N>::new(Quality::Good, 1.0);
     let mut head = Head::<N>::new(48000.0, 0.0875);
     let mut ears = Ears::<N>::new(48000.0, Model::Kemar);
+    let (mut filters, mut buses) = (EarFilters::new(48000.0, Model::Kemar), vec![[0.0f32; 16]; 1000]);
     let input = vec![0.5f32; 3000];
     let mut sum = vec![[0.0f32; 2]; 1000];
     let curve = Curve::lines(&[[0.0, 0.0], [1.0, 1.0]]).unwrap();
@@ -82,6 +83,11 @@ where
         ears.move_to(0, space::direction([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0; 3]), 0.5, 300);
         ears.add(block, &mut sum);
         ears.add_plain(block, &mut sum);
+        ears.add_to_buses(&block[..1000], &mut buses);
+        ears.add_to_buses_plain(&block[..1000], &mut buses);
+        filters.add(&buses, &mut sum);
+        filters.add_plain(&buses, &mut sum);
+        filters.reset();
         ears.reset();
         mixer.add(block, &mut sum);
         mixer.add_plain(block, &mut sum);

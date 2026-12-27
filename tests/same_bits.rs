@@ -295,8 +295,25 @@ where
                 }
                 alone.iter_mut().for_each(|alone| alone.reset());
             }
+            // Sometimes all voices get one speed, or one from their beginning on: then they share their weights. Whole speeds have weights that stay.
+            let together = r.below(3) == 0;
+            let common = ([1.0, 2.0, 0.0, 0.7, 1.3][r.below(5)], samples(r.unit()) * r.below(2) as u32);
+            if together && r.below(2) == 0 {
+                for resampler in [&mut fast, &mut plain, &mut cut] {
+                    resampler.reset();
+                }
+                alone.iter_mut().for_each(|alone| alone.reset());
+                for v in 0..N {
+                    for resampler in [&mut fast, &mut plain, &mut cut] {
+                        resampler.move_to(v, 1.1, 0);
+                    }
+                    alone[v].move_to(0, 1.1, 0);
+                }
+            }
             for (v, alone) in alone.iter_mut().enumerate() {
-                let (speed, time) = (if r.below(9) == 0 { r.value(5) } else { r.unit() * 4.0 } as f64, samples(r.unit()));
+                let own = (if r.below(9) == 0 { r.value(5) } else { r.unit() * 4.0 } as f64, samples(r.unit()));
+                let own = if r.below(6) == 0 { (common.0, 0) } else { own };
+                let (speed, time) = if together { common } else { own };
                 for resampler in [&mut fast, &mut plain, &mut cut] {
                     resampler.move_to(v, speed, time);
                 }
@@ -485,6 +502,54 @@ around!(
     |r: &mut Random| Ears::<N>::new([8000.0, 44100.0, 48000.0, 96000.0][r.below(4)], [Model::Ku100, Model::Kemar][r.below(2)]),
     |ears, voice, way, gain, time| ears.move_to(voice, way, gain, time)
 );
+
+/// Two `Ears` in front of one bank of filters, fast and line by line, with slow moves too; and one `Ears` this way against its own `add`.
+fn crowd<const N: usize>()
+where
+    Voices: Width<N>,
+{
+    for round in 0..40 {
+        let mut r = Random(1300 + round as u64);
+        let (rate, model) = ([44100.0, 48000.0][r.below(2)], [Model::Ku100, Model::Kemar][r.below(2)]);
+        let mut ears = [(); 2].map(|()| Ears::<N>::new(rate, model));
+        let mut plain = ears.clone();
+        let (mut one, mut filters) = (ears[0].clone(), [(); 3].map(|()| EarFilters::new(rate, model)));
+        for _ in 0..4 {
+            for v in 0..N {
+                let (way, gain) = ([0; 3].map(|_| r.unit() as f64), r.unit());
+                let time = if r.below(4) == 0 { 0 } else { 1 + r.below(9000) as u32 };
+                for k in 0..2 {
+                    ears[k].move_to(v, way, gain, time);
+                    plain[k].move_to(v, way, gain, time);
+                }
+                one.move_to(v, way, gain, time);
+            }
+            let length = length(&mut r) / 2;
+            let voices: [Vec<[f32; N]>; 2] = [r.block(0, length), r.block(0, length)];
+            let mut buses = [vec![[0.0f32; 16]; length], vec![[0.0f32; 16]; length]];
+            let mut sums = [(); 4].map(|()| vec![[0.0f32; 2]; length]);
+            ears[0].add_to_buses(&voices[0], &mut buses[0]);
+            filters[0].add(&buses[0], &mut sums[0]);
+            one.add(&voices[0], &mut sums[1]);
+            assert_same("one bank and its own", &sums[0], &sums[1]);
+            ears[1].add_to_buses(&voices[1], &mut buses[0]);
+            plain[0].add_to_buses_plain(&voices[0], &mut buses[1]);
+            plain[1].add_to_buses_plain(&voices[1], &mut buses[1]);
+            assert_same("buses, fast and plain", &buses[0], &buses[1]);
+            filters[1].add(&buses[0], &mut sums[2]);
+            filters[2].add_plain(&buses[1], &mut sums[3]);
+            assert_same("filters, fast and plain", &sums[2], &sums[3]);
+        }
+    }
+}
+
+#[test]
+fn ears_share_filters() {
+    crowd::<1>();
+    crowd::<2>();
+    crowd::<4>();
+    crowd::<16>();
+}
 
 /// Every length once, so that no ending of a block is missed.
 #[test]

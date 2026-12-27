@@ -2,10 +2,11 @@
 // Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
 
 use crate::design::limited;
-use crate::lanes::{fused, run, Lanes, Voices, Width, Work, V};
+use crate::lanes::{fused, run, transpose, Lanes, Voices, Width, Work, F4};
 use crate::math::{cos, exp10};
 use crate::ramp::Ramp;
 use crate::Effect;
+use core::cell::Cell;
 use core::f64::consts::PI;
 
 /// The settings of a [`Reverb`].
@@ -65,8 +66,11 @@ impl Default for ReverbSettings {
 /// four all-passes have the delays and gains of J. Dattorro, "Effect Design, Part 1", 1997.
 #[derive(Clone, Debug)]
 pub struct Reverb<const N: usize> {
-    /// All delays lie one after another in one ring that moves by one frame for each sample. Its length is a power of two.
-    ring: Vec<[f32; N]>,
+    /// A ring for each voice, or from four voices on one for every four, with frames of four. In it all delays lie one after another, and it moves by one frame for
+    /// each sample.
+    rings: Vec<f32>,
+    /// Frames of a ring, a power of two.
+    length: usize,
     at: usize,
     /// Where each delay begins and ends, in frames before `at`: the one at the beginning, four all-passes, eight lines.
     places: [[usize; 2]; DELAYS],
@@ -110,7 +114,8 @@ where
         for (to, seconds) in places[1..].iter_mut().zip(SPREAD.iter().chain(&LENGTHS)) {
             *to = place(prime_from((seconds * size * rate) as usize));
         }
-        let mut new = Reverb { ring: vec![[0.0; N]; end.next_power_of_two()], at: 0, places, rate, low: [[0.0; N]; LINES], set: Ramp::new([0.0; SETTINGS]) };
+        let length = end.next_power_of_two();
+        let mut new = Reverb { rings: vec![0.0; N * length], length, at: 0, places, rate, low: [[0.0; N]; LINES], set: Ramp::new([0.0; SETTINGS]) };
         (0..N).for_each(|voice| new.move_to(voice, settings, 0));
         new
     }
@@ -154,64 +159,226 @@ struct Run<'a, const N: usize>(&'a mut Reverb<N>, &'a mut [[f32; N]]);
 /// The four sums and the four differences at each distance.
 #[inline(always)]
 fn mix<L: Lanes>(mut s: [L; LINES]) -> [L; LINES] {
-    for apart in [4, 2, 1] {
-        for k in (0..LINES).filter(|k| k & apart == 0) {
+    const FIRST: [[usize; 4]; 3] = [[0, 1, 2, 3], [0, 1, 4, 5], [0, 2, 4, 6]];
+    for (apart, first) in [4, 2, 1].into_iter().zip(FIRST) {
+        for k in first {
             (s[k], s[k + apart]) = (s[k].add(s[k + apart]), s[k].sub(s[k + apart]));
         }
     }
     s
 }
 
+/// What a ring holds side by side: four voices, or four samples of one voice, or one sample.
+type Place<const W: usize> = [Cell<f32>; W];
+
+#[inline(always)]
+fn get<L: Lanes, const W: usize>(place: &Place<W>) -> L {
+    let mut values = [0.0; W];
+    for k in 0..W {
+        values[k] = place[k].get();
+    }
+    L::load(&values)
+}
+
+#[inline(always)]
+fn put<L: Lanes, const W: usize>(value: L, place: &Place<W>) {
+    let mut values = [0.0; W];
+    value.store(&mut values);
+    for k in 0..W {
+        place[k].set(values[k]);
+    }
+}
+
+/// A piece of the ring for each delay where it writes, and one where it reads, all `count` places long. They may lie over each other, hence the cells.
+struct Tape<'a, const W: usize> {
+    new: [&'a [Place<W>]; DELAYS],
+    old: [&'a [Place<W>]; DELAYS],
+    count: usize,
+}
+
+impl<'a, const W: usize> Tape<'a, W> {
+    /// `wide` is the number of voices in the ring, and `starts` holds samples.
+    #[inline(always)]
+    fn new(ring: &'a [Cell<f32>], wide: usize, starts: &[[usize; 2]; DELAYS], skip: usize, count: usize) -> Self {
+        let mut tape = Tape { new: [&[]; DELAYS], old: [&[]; DELAYS], count };
+        for k in 0..DELAYS {
+            tape.new[k] = &ring[wide * (starts[k][0] + skip)..][..W * count].as_chunks::<W>().0[..count];
+            tape.old[k] = &ring[wide * (starts[k][1] + skip)..][..W * count].as_chunks::<W>().0[..count];
+        }
+        tape
+    }
+
+    /// From what goes in to the sound behind the four all-passes.
+    #[inline(always)]
+    fn spread<L: Lanes>(&self, n: usize, x: L, gains: [L; 2]) -> L {
+        put(x, &self.new[0][n]);
+        let mut z: L = get(&self.old[0][n]);
+        for k in 0..4 {
+            let gain = gains[k / 2];
+            let old: L = get(&self.old[1 + k][n]);
+            let new = gain.fused(old, z);
+            put(new, &self.new[1 + k][n]);
+            z = L::splat(-1.0).mul(gain).fused(new, old);
+        }
+        z
+    }
+
+    /// What comes out, and what goes back into the lines: `s` holds the eight damped sounds.
+    #[inline(always)]
+    fn feed<L: Lanes>(&self, n: usize, s: [L; LINES], z: L, values: &[L; SETTINGS]) -> L {
+        let mut y = values[2 * LINES].mul(s[0]);
+        for k in 1..LINES {
+            y = values[2 * LINES + k].fused(s[k], y);
+        }
+        let h = mix(s);
+        for k in 0..LINES {
+            put(L::splat(ROOT_EIGHTH).fused(h[k], z), &self.new[5 + k][n]);
+        }
+        y
+    }
+
+    /// Sample after sample, `W` voices at once.
+    #[inline(always)]
+    fn play<L: Lanes, const N: usize, const MOVING: bool>(&self, s: &mut [L; LINES], values: &mut [L; SETTINGS], steps: &[L; SETTINGS], block: &mut [[f32; N]], first: usize) {
+        for (n, frame) in block[..self.count].iter_mut().enumerate() {
+            if MOVING {
+                for k in 0..SETTINGS {
+                    values[k] = values[k].add(steps[k]);
+                }
+            }
+            let frame = &mut frame[first..][..W];
+            let z = self.spread(n, L::load(frame), [values[3 * LINES], values[3 * LINES + 1]]);
+            for k in 0..LINES {
+                s[k] = values[LINES + k].fused(s[k], values[k].mul(get(&self.old[5 + k][n])));
+            }
+            self.feed(n, *s, z, values).store(frame);
+        }
+    }
+}
+
+impl Tape<'_, 4> {
+    /// Four samples of one voice at once. Only the damping goes from one sample to the next, so it runs over the eight lines side by side.
+    #[inline(always)]
+    fn play_fours<const N: usize>(&self, state: &mut [f32; LINES], each: &[f32; SETTINGS], block: &mut [[f32; N]], voice: usize) {
+        let mut values = [F4::splat(0.0); SETTINGS];
+        for k in 0..SETTINGS {
+            values[k] = F4::splat(each[k]);
+        }
+        let kept = [F4::load(&each[LINES..]), F4::load(&each[LINES + 4..])];
+        let mut low = [F4::load(&state[..4]), F4::load(&state[4..])];
+        for (n, four) in block.as_chunks_mut::<4>().0[..self.count].iter_mut().enumerate() {
+            let mut x = [0.0; 4];
+            for k in 0..4 {
+                x[k] = four[k][voice];
+            }
+            let z = self.spread(n, F4::load(&x), [values[3 * LINES], values[3 * LINES + 1]]);
+            let mut s = [F4::splat(0.0); LINES];
+            for half in 0..2 {
+                let mut rows = [F4::splat(0.0); 4];
+                for k in 0..4 {
+                    let line = 4 * half + k;
+                    rows[k] = values[line].mul(get(&self.old[5 + line][n]));
+                }
+                let mut columns = transpose(rows);
+                for column in &mut columns {
+                    low[half] = kept[half].fused(low[half], *column);
+                    *column = low[half];
+                }
+                let rows = transpose(columns);
+                for k in 0..4 {
+                    s[4 * half + k] = rows[k];
+                }
+            }
+            let mut y = [0.0; 4];
+            self.feed(n, s, z, &values).store(&mut y);
+            for k in 0..4 {
+                four[k][voice] = y[k];
+            }
+        }
+        low[0].store(&mut state[..4]);
+        low[1].store(&mut state[4..]);
+    }
+}
+
+impl<const N: usize> Run<'_, N>
+where
+    Voices: Width<N>,
+{
+    /// `count` samples from `from` on for the `W` voices that share a ring.
+    #[inline(always)]
+    fn voices<L: Lanes, const W: usize>(&mut self, first: usize, from: usize, count: usize, moving: bool) {
+        let Run(Reverb { rings, length, at, places, low, set, .. }, block) = self;
+        let (length, last) = (*length, *length - 1);
+        let ring = Cell::from_mut(&mut rings[first * length..][..W * length]).as_slice_of_cells();
+        let (mut s, mut values, mut steps) = ([L::splat(0.0); LINES], [L::splat(0.0); SETTINGS], [L::splat(0.0); SETTINGS]);
+        for k in 0..LINES {
+            s[k] = L::load(&low[k][first..]);
+        }
+        for k in 0..SETTINGS {
+            values[k] = L::load(&set.now[k][first..]);
+            steps[k] = L::load(&set.step[k][first..]);
+        }
+        let block = &mut block[from..][..count];
+        // Four samples at once, if no delay behind the first is shorter.
+        let fours = W == 1 && !moving && places[1..].iter().all(|[from, end]| end - from >= 4);
+        let mut done = 0;
+        while done < count {
+            // As far as no delay comes to the end of the ring.
+            let mut now = count - done;
+            let mut starts = [[0; 2]; DELAYS];
+            for k in 0..DELAYS {
+                for side in 0..2 {
+                    starts[k][side] = (*at + from + done).wrapping_sub(places[k][side]) & last;
+                    now = now.min(length - starts[k][side]);
+                }
+            }
+            let block = &mut block[done..][..now];
+            let mut skip = 0;
+            if fours {
+                let (mut state, mut each) = ([0.0; LINES], [0.0; SETTINGS]);
+                (0..LINES).for_each(|k| s[k].store(&mut state[k..]));
+                (0..SETTINGS).for_each(|k| values[k].store(&mut each[k..]));
+                Tape::<4>::new(ring, 1, &starts, 0, now / 4).play_fours(&mut state, &each, block, first);
+                (0..LINES).for_each(|k| s[k] = L::load(&state[k..]));
+                skip = now / 4 * 4;
+            }
+            let tape = Tape::<W>::new(ring, W, &starts, skip, now - skip);
+            if moving {
+                tape.play::<L, N, true>(&mut s, &mut values, &steps, &mut block[skip..], first);
+            } else {
+                tape.play::<L, N, false>(&mut s, &mut values, &steps, &mut block[skip..], first);
+            }
+            done += now;
+        }
+        for k in 0..LINES {
+            s[k].store(&mut low[k][first..]);
+        }
+        if moving {
+            for k in 0..SETTINGS {
+                values[k].store(&mut set.now[k][first..]);
+            }
+        }
+    }
+}
+
 impl<const N: usize> Work for Run<'_, N>
 where
     Voices: Width<N>,
 {
-    /// The voices beside each other. All of them have the same lengths, so each delay is read at one place.
     #[inline(always)]
-    fn fast(self) {
-        let Run(Reverb { ring, at, places, low, set, .. }, mut block) = self;
-        let last = ring.len() - 1;
-        let mut s: [V<N>; LINES] = core::array::from_fn(|k| V::<N>::load(&low[k]));
-        while !block.is_empty() {
-            let (count, moving) = set.stretch(block.len());
-            let (now, rest) = block.split_at_mut(count);
-            block = rest;
-            let mut values: [V<N>; SETTINGS] = core::array::from_fn(|k| V::<N>::load(&set.now[k]));
-            let steps: [V<N>; SETTINGS] = core::array::from_fn(|k| V::<N>::load(&set.step[k]));
-            for frame in now {
-                if moving {
-                    for (value, step) in values.iter_mut().zip(steps) {
-                        *value = value.add(step);
-                    }
-                }
-                let place = |k: usize, end: usize| at.wrapping_sub(places[k][end]) & last;
-                V::<N>::load(frame).store(&mut ring[place(0, 0)]);
-                let mut z = V::<N>::load(&ring[place(0, 1)]);
-                for k in 0..4 {
-                    let gain = values[3 * LINES + k / 2];
-                    let old = V::<N>::load(&ring[place(1 + k, 1)]);
-                    let new = gain.fused(old, z);
-                    new.store(&mut ring[place(1 + k, 0)]);
-                    z = V::<N>::splat(-1.0).mul(gain).fused(new, old);
-                }
-                for k in 0..LINES {
-                    s[k] = values[LINES + k].fused(s[k], values[k].mul(V::<N>::load(&ring[place(5 + k, 1)])));
-                }
-                let mut y = values[2 * LINES].mul(s[0]);
-                for k in 1..LINES {
-                    y = values[2 * LINES + k].fused(s[k], y);
-                }
-                y.store(frame);
-                for (k, h) in mix(s).into_iter().enumerate() {
-                    V::<N>::splat(ROOT_EIGHTH).fused(h, z).store(&mut ring[place(5 + k, 0)]);
-                }
-                *at = (*at + 1) & last;
+    fn fast(mut self) {
+        let mut from = 0;
+        while from < self.1.len() {
+            let left = self.1.len() - from;
+            let (count, moving) = self.0.set.stretch(left);
+            if N < 4 {
+                (0..N).for_each(|v| self.voices::<f32, 1>(v, from, count, moving));
+            } else {
+                (0..N).step_by(4).for_each(|v| self.voices::<F4, 4>(v, from, count, moving));
             }
-            if moving {
-                set.now.iter_mut().zip(values).for_each(|(to, value)| value.store(to));
-            }
+            from += count;
         }
-        low.iter_mut().zip(s).for_each(|(to, s)| s.store(to));
+        self.0.at = (self.0.at + from) & (self.0.length - 1);
     }
 
     fn plain(self) {
@@ -228,27 +395,30 @@ where
     }
 
     fn process_plain(&mut self, block: &mut [[f32; N]]) {
-        let last = self.ring.len() - 1;
+        let last = self.length - 1;
+        let wide = if N < 4 { 1 } else { 4 };
         for v in 0..N {
+            let ring = &mut self.rings[v / wide * wide * self.length..][..wide * self.length];
+            let index = |at: usize| wide * at + v % wide;
             for (n, frame) in block.iter_mut().enumerate() {
                 let now = self.at + n;
                 let place = |[begin, end]: [usize; 2]| (now.wrapping_sub(begin) & last, now.wrapping_sub(end) & last);
                 let set = self.set.next(v);
                 let (new, old) = place(self.places[0]);
-                self.ring[new][v] = frame[v];
-                let mut z = self.ring[old][v];
+                ring[index(new)] = frame[v];
+                let mut z = ring[index(old)];
                 for k in 0..4 {
                     let gain = set[3 * LINES + k / 2];
                     let (new, old) = place(self.places[1 + k]);
-                    let old = self.ring[old][v];
+                    let old = ring[index(old)];
                     let kept = fused(gain, old, z);
-                    self.ring[new][v] = kept;
+                    ring[index(new)] = kept;
                     z = fused(-gain, kept, old);
                 }
                 let mut s = [0.0; LINES];
                 for k in 0..LINES {
                     let (_, old) = place(self.places[5 + k]);
-                    s[k] = fused(set[LINES + k], self.low[k][v], set[k] * self.ring[old][v]);
+                    s[k] = fused(set[LINES + k], self.low[k][v], set[k] * ring[index(old)]);
                     self.low[k][v] = s[k];
                 }
                 let mut y = set[2 * LINES] * s[0];
@@ -258,7 +428,7 @@ where
                 frame[v] = y;
                 for (k, h) in mix(s).into_iter().enumerate() {
                     let (new, _) = place(self.places[5 + k]);
-                    self.ring[new][v] = fused(ROOT_EIGHTH, h, z);
+                    ring[index(new)] = fused(ROOT_EIGHTH, h, z);
                 }
             }
         }
@@ -267,7 +437,7 @@ where
 
     /// Also ends all moves at their targets.
     fn reset(&mut self) {
-        self.ring.fill([0.0; N]);
+        self.rings.fill(0.0);
         self.low = [[0.0; N]; LINES];
         self.at = 0;
         self.set.finish();

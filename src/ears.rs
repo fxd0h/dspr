@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
 
-use crate::delay_line::{read, read_moving, read_moving_plain, read_still, weights, Lines, PART, SLOW};
+use crate::delay_line::{read, read_moving, read_moving_plain, read_still, weights, Lines, Reading, Way, PART, SLOW};
 use crate::design::limited;
 use crate::ears_table::{Table, KEMAR, KU100};
 use crate::kernel::{windowed, Kernel};
@@ -235,7 +235,7 @@ where
                     let u = if moves {
                         read_moving_plain(row, n, now, step.abs() <= SLOW, |m| eight(fused(m, step, from)))
                     } else {
-                        read(row, n, eight(from))
+                        read(row, n, eight(from), 0.0)
                     };
                     for i in 0..8 {
                         bus[i] = fused(self.set.from[9 * ear + 1 + i][v], u, bus[i]);
@@ -257,24 +257,23 @@ where
         self.set.finish();
     }
 
-    /// At most [`PART`] frames. All of them are used if no move ends; the number is returned.
+    /// At most [`PART`] frames go onto the buses. All of them are used if no move ends; the number is returned.
     #[inline(always)]
-    fn part(&mut self, voices: &[[f32; N]], buses: &mut [[f32; 16]]) -> usize {
-        let (count, _) = self.set.stretch(voices.len().min(PART));
-        let buses = &mut buses[..count];
-        self.lines.put(&voices[..count]);
-        // Four voices at a time go onto the buses.
+    fn part(&mut self, voices: &[[f32; N]], buses: &mut [[f32; 16]]) {
+        let Ears { kernel, lines, longest, set, .. } = self;
+        let count = buses.len();
+        lines.put(&voices[..count]);
+        let (mut u, mut later) = ([[0.0f32; PART]; 4], [[0.0f32; PART]; 4]);
+        // Four voices at a time.
+        let side = N.min(4);
         for first in (0..N).step_by(4) {
+            let moving = (first..first + side).any(|v| set.moves(v));
             for ear in 0..2 {
-                let (mut u, mut later) = ([[0.0f32; PART]; 4], [[0.0f32; PART]; 4]);
                 let (mut from, mut step) = ([Eight::splat(0.0); 4], [Eight::splat(REST); 4]);
-                let side = N.min(4);
-                let mut moving = false;
                 for k in 0..side {
                     let v = first + k;
-                    let (row, n) = self.lines.row(v);
-                    let (delay, pace) = (self.set.from[9 * ear][v], self.set.step[9 * ear][v]);
-                    let eight = |delay| weights(&self.kernel, self.longest, delay, f32::mul_add);
+                    let (row, n) = lines.row(v);
+                    let (delay, pace) = (set.from[9 * ear][v], set.step[9 * ear][v]);
                     let gains = |all: &[[f32; N]; 18]| {
                         let mut row = [0.0; 8];
                         for i in 0..8 {
@@ -282,36 +281,44 @@ where
                         }
                         Eight::load(&row)
                     };
-                    from[k] = gains(&self.set.from);
+                    from[k] = gains(&set.from);
                     let u = &mut u[k][..count];
-                    if self.set.moves(v) {
-                        let done = self.set.done[v];
-                        read_moving(row, n, done, pace.abs() <= SLOW, |m| eight(m.mul_add(pace, delay)), u);
+                    u.fill(0.0);
+                    if set.moves(v) {
+                        let done = set.done[v];
+                        read_moving(row, n, done, pace.abs() <= SLOW, Moving { kernel, longest: *longest, delay, pace }, u);
                         for (n, (later, u)) in later[k].iter_mut().zip(u).enumerate() {
                             *later = (done + n as u32 + 1) as f32 * *u;
                         }
-                        step[k] = gains(&self.set.step);
-                        moving = true;
+                        step[k] = gains(&set.step);
                     } else {
-                        read_still(row, n, eight(delay), u);
+                        read_still(row, n, weights(kernel, *longest, delay, f32::mul_add), u);
+                        if moving {
+                            // With a step of -0 this changes nothing.
+                            later[k].fill(0.0);
+                        }
                     }
                 }
+                let on = |k: usize, n: usize, sum: Eight| {
+                    let sum = from[k].fused(Eight::splat(u[k][n]), sum);
+                    if moving {
+                        step[k].fused(Eight::splat(later[k][n]), sum)
+                    } else {
+                        sum
+                    }
+                };
                 for (n, bus) in buses.iter_mut().enumerate() {
                     let bus = &mut bus[8 * ear..][..8];
                     let mut sum = Eight::load(bus);
                     for k in 0..side {
-                        sum = from[k].fused(Eight::splat(u[k][n]), sum);
-                        if moving {
-                            sum = step[k].fused(Eight::splat(later[k][n]), sum);
-                        }
+                        sum = on(k, n, sum);
                     }
                     sum.store(bus);
                 }
             }
         }
-        self.set.go_on(count);
-        self.lines.go_on(count);
-        count
+        set.go_on(count);
+        lines.go_on(count);
     }
 }
 
@@ -409,14 +416,40 @@ type Eight = [F4; 2];
 #[inline(always)]
 fn filtered<const K: usize>(taps: &[[f32; 8]], frames: &[[f32; 16]], out: &mut [[f32; 2]; K]) {
     let mut s = [[Eight::splat(0.0); 2]; K];
-    // From the newest frame back: the window for all K outputs goes one frame down for each tap.
-    for (f, frames) in taps.iter().zip(frames[..taps.len() - 1 + K].windows(K).rev()) {
-        let f = Eight::load(f);
-        for k in 0..K {
-            for ear in 0..2 {
-                s[k][ear] = f.fused(Eight::load(&frames[k][8 * ear..][..8]), s[k][ear]);
+    let frames = &frames[..taps.len() - 1 + K];
+    let (fours, rest) = taps.as_chunks::<4>();
+    // Four taps at a time, from the newest frame back. Most frames serve four pairs of a tap and an output, and are loaded once for them.
+    let mut end = frames.len();
+    for four in fours {
+        let mut f = [Eight::splat(0.0); 4];
+        for t in 0..4 {
+            f[t] = Eight::load(&four[t]);
+        }
+        let window = &frames[end - (K + 3)..end];
+        for back in 0..K + 3 {
+            let frame = &window[K + 2 - back];
+            let frame = [Eight::load(&frame[..8]), Eight::load(&frame[8..])];
+            for t in 0..4 {
+                // Output k reads tap t from the frame that lies K - 1 - k + t behind the newest one.
+                if back >= t && back - t < K {
+                    let k = K - 1 - (back - t);
+                    for ear in 0..2 {
+                        s[k][ear] = f[t].fused(frame[ear], s[k][ear]);
+                    }
+                }
             }
         }
+        end -= 4;
+    }
+    for f in rest {
+        let f = Eight::load(f);
+        for k in 0..K {
+            let frame = &frames[end - K + k];
+            for ear in 0..2 {
+                s[k][ear] = f.fused(Eight::load(&frame[8 * ear..][..8]), s[k][ear]);
+            }
+        }
+        end -= 1;
     }
     for (s, out) in s.as_chunks::<2>().0.iter().zip(out.as_chunks_mut::<2>().0) {
         let mut y = [0.0; 4];
@@ -434,6 +467,22 @@ fn filtered<const K: usize>(taps: &[[f32; 8]], frames: &[[f32; 16]], out: &mut [
     }
 }
 
+/// The delay of one ear of a moving voice.
+#[derive(Clone, Copy)]
+struct Moving<'a> {
+    kernel: &'a Kernel,
+    longest: usize,
+    delay: f32,
+    pace: f32,
+}
+
+impl Way<8> for Moving<'_> {
+    #[inline(always)]
+    fn at(self, sample: f32) -> Reading<8> {
+        weights(self.kernel, self.longest, sample.mul_add(self.pace, self.delay), f32::mul_add)
+    }
+}
+
 struct Add<'a, const N: usize>(&'a mut Ears<N>, &'a [[f32; N]], &'a mut [[f32; 2]]);
 struct ToBuses<'a, const N: usize>(&'a mut Ears<N>, &'a [[f32; N]], &'a mut [[f32; 16]]);
 struct Filter<'a>(&'a mut EarFilters, &'a [[f32; 16]], &'a mut [[f32; 2]]);
@@ -446,8 +495,9 @@ where
     fn fast(self) {
         let Add(ears, mut from, mut to) = self;
         while !from.is_empty() {
+            let (count, _) = ears.set.stretch(from.len().min(PART));
             let mut buses = [[0.0; 16]; PART];
-            let count = ears.part(from, &mut buses);
+            ears.part(from, &mut buses[..count]);
             ears.filters.room(count).copy_from_slice(&buses[..count]);
             let sum;
             (sum, to) = to.split_at_mut(count);
@@ -469,7 +519,8 @@ where
     fn fast(self) {
         let ToBuses(ears, mut from, mut to) = self;
         while !from.is_empty() {
-            let count = ears.part(from, to);
+            let (count, _) = ears.set.stretch(from.len().min(PART));
+            ears.part(from, &mut to[..count]);
             (from, to) = (&from[count..], &mut to[count..]);
         }
     }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
 
-use crate::delay_line::{read, read_moving, read_moving_plain, read_still, weights, Lines, PART, SLOW};
+use crate::delay_line::{read, read_moving, read_moving_plain, read_still, weights, Lines, Reading, Way, PART, SLOW};
 use crate::design::limited;
 use crate::kernel::Kernel;
 use crate::lanes::{fused, run, Voices, Width, Work};
@@ -35,13 +35,12 @@ use std::sync::Arc;
 /// ```text
 /// r[k] = fused(R[row+1][k] - R[row][k], t, R[row][k])                k = 0 ... 7;  r[-1] = r[8] = 0
 /// w[k] = fused(b0, r[k], b1 r[k-1])                                  k = 0 ... 8
-/// u = fused(w[k], x[n - whole - k], u)                               from 0, for k = 8, 7, ... 0
-/// add up u of all voices as in Mixer
+/// u = fused(w[k], x[n - whole - k], u)                               for k = 8, 7, ... 0, from 0 or the u of the voice before
 /// y[n] = fused(pole, y[n-1], u);  sum[n] = sum[n] + y[n]
 /// ```
 ///
 /// While a voice moves, its settings at sample m of the move, counted from 1, are `fused(m, step, from)`. With a delay that moves by at most 1/128 for each sample, `u0` and
-/// `u1` are read with the settings for `m0` and `m0 + 8`, where `m0` is the largest multiple of 8 below m, and `u = fused((m - m0) / 8, u1 - u0, u0)`. A sound that goes
+/// `u1` are read with the settings for `m0` and `m0 + 8`, where `m0` is the largest multiple of 8 below m, and `u = u + fused((m - m0) / 8, u1 - u0, u0)`. A sound that goes
 /// around the head once in a second stays below that. A faster one has settings for each sample.
 ///
 /// The delay and the filter are those of C. P. Brown and R. O. Duda, "A Structural Model for Binaural Sound Synthesis", IEEE Transactions on Speech and Audio Processing,
@@ -144,7 +143,7 @@ where
     pub fn add_plain(&mut self, voices: &[[f32; N]], sum: &mut [[f32; 2]]) {
         assert_eq!(voices.len(), sum.len(), "the voices and the sum are not of the same length");
         for (frame, sum) in voices.iter().zip(sum) {
-            let mut u = [[0.0; N]; 2];
+            let mut u = [0.0; 2];
             self.lines.put(&[*frame]);
             self.set.stretch(1);
             for v in 0..N {
@@ -152,24 +151,17 @@ where
                 for (ear, u) in u.iter_mut().enumerate() {
                     let (from, step) = self.settings(ear, v);
                     let nine = |set| Self::nine(&self.kernel, self.longest, set, fused);
-                    u[v] = if self.set.moves(v) {
+                    *u = if self.set.moves(v) {
                         let at = |m: f32| nine(core::array::from_fn(|k| fused(m, step[k], from[k])));
-                        read_moving_plain(row, n, self.set.done[v] + 1, step[0].abs() <= SLOW, at)
+                        *u + read_moving_plain(row, n, self.set.done[v] + 1, step[0].abs() <= SLOW, at)
                     } else {
-                        read(row, n, nine(from))
+                        read(row, n, nine(from), *u)
                     };
                 }
             }
             self.set.go_on(1);
-            for (ear, mut u) in u.into_iter().enumerate() {
-                let mut half = N / 2;
-                while half > 0 {
-                    for v in 0..half {
-                        u[v] += u[v + half];
-                    }
-                    half /= 2;
-                }
-                self.last[ear] = fused(self.pole, self.last[ear], u[0]);
+            for (ear, u) in u.into_iter().enumerate() {
+                self.last[ear] = fused(self.pole, self.last[ear], u);
                 sum[ear] += self.last[ear];
             }
             self.lines.go_on(1);
@@ -184,6 +176,29 @@ where
     }
 }
 
+/// The settings of one ear of a moving voice.
+#[derive(Clone, Copy)]
+struct Moving<'a, const N: usize> {
+    kernel: &'a Kernel,
+    longest: usize,
+    from: [f32; 3],
+    step: [f32; 3],
+}
+
+impl<const N: usize> Way<TAPS> for Moving<'_, N>
+where
+    Voices: Width<N>,
+{
+    #[inline(always)]
+    fn at(self, sample: f32) -> Reading<TAPS> {
+        let mut set = [0.0; 3];
+        for k in 0..3 {
+            set[k] = sample.mul_add(self.step[k], self.from[k]);
+        }
+        Head::<N>::nine(self.kernel, self.longest, set, f32::mul_add)
+    }
+}
+
 struct Add<'a, const N: usize>(&'a mut Head<N>, &'a [[f32; N]], &'a mut [[f32; 2]]);
 
 impl<const N: usize> Work for Add<'_, N>
@@ -193,8 +208,8 @@ where
     #[inline(always)]
     fn fast(self) {
         let Add(head, mut from, mut to) = self;
-        let mut u = [[[0.0f32; PART]; N]; 2];
         while !from.is_empty() {
+            let mut u = [[0.0f32; PART]; 2];
             let (count, _) = head.set.stretch(from.len().min(PART));
             let (now, sum);
             (now, from) = from.split_at(count);
@@ -203,27 +218,18 @@ where
             for v in 0..N {
                 let (row, n) = head.lines.row(v);
                 for (ear, u) in u.iter_mut().enumerate() {
-                    let (u, (from, step)) = (&mut u[v][..count], head.settings(ear, v));
-                    let nine = |set| Head::<N>::nine(&head.kernel, head.longest, set, f32::mul_add);
+                    let (u, (from, step)) = (&mut u[..count], head.settings(ear, v));
                     if head.set.moves(v) {
-                        let at = |m: f32| nine([m.mul_add(step[0], from[0]), m.mul_add(step[1], from[1]), m.mul_add(step[2], from[2])]);
-                        read_moving(row, n, head.set.done[v], step[0].abs() <= SLOW, at, u);
+                        let way = Moving::<N> { kernel: &head.kernel, longest: head.longest, from, step };
+                        read_moving(row, n, head.set.done[v], step[0].abs() <= SLOW, way, u);
                     } else {
-                        read_still(row, n, nine(from), u);
+                        read_still(row, n, Head::<N>::nine(&head.kernel, head.longest, from, f32::mul_add), u);
                     }
                 }
             }
             head.set.go_on(count);
             for (ear, u) in u.iter_mut().enumerate() {
-                let mut half = N / 2;
-                while half > 0 {
-                    let (one, two) = u.split_at_mut(half);
-                    for (one, two) in one.iter_mut().zip(two) {
-                        one[..count].iter_mut().zip(&two[..count]).for_each(|(one, two)| *one += two);
-                    }
-                    half /= 2;
-                }
-                for (sum, u) in sum.iter_mut().zip(&u[0]) {
+                for (sum, u) in sum.iter_mut().zip(u) {
                     head.last[ear] = head.pole.mul_add(head.last[ear], *u);
                     sum[ear] += head.last[ear];
                 }

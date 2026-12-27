@@ -101,88 +101,159 @@ pub fn weights(kernel: &Kernel, longest: usize, delay: f32, fused: impl Fn(f32, 
 }
 
 /// `T` weights, newest sample first, and how many samples lie before the first one.
-type Reading<const T: usize> = (usize, [f32; T]);
+pub type Reading<const T: usize> = (usize, [f32; T]);
 
-/// One output, for the plain forms.
-pub fn read<const T: usize>(row: &[f32], n: usize, (whole, w): Reading<T>) -> f32 {
-    (0..T).rev().fold(0.0, |sum, k| fused(w[k], row[n - whole - k], sum))
+/// A voice that moves: the reading for each sample of its move, counted from 1. A trait and not a closure, so that it can be put in line for sure.
+pub trait Way<const T: usize>: Copy {
+    fn at(self, sample: f32) -> Reading<T>;
 }
 
-/// Eight outputs from `n` on.
+/// One output added to `sum`, for the plain forms.
+pub fn read<const T: usize>(row: &[f32], n: usize, (whole, w): Reading<T>, sum: f32) -> f32 {
+    (0..T).rev().fold(sum, |sum, k| fused(w[k], row[n - whole - k], sum))
+}
+
+/// Eight outputs from `n` on, added to `sum`.
 #[inline(always)]
-fn read_eight<const T: usize>(row: &[f32], n: usize, (whole, w): &Reading<T>) -> [F4; 2] {
+fn read_eight<const T: usize>(row: &[f32], n: usize, (whole, w): &Reading<T>, mut sum: [F4; 2]) -> [F4; 2] {
     let x = &row[n - whole - (T - 1)..][..T + 7];
-    let mut sum = <[F4; 2]>::splat(0.0);
     for k in 0..T {
         sum = <[F4; 2]>::splat(w[T - 1 - k]).fused(<[F4; 2]>::load(&x[k..][..8]), sum);
     }
     sum
 }
 
-/// All outputs of a voice that stands still, from place `n` of the row on.
+/// The same for two readings. As a rule both begin at the same sample, which is then loaded once.
+#[inline(always)]
+fn read_eight_twice<const T: usize>(row: &[f32], n: usize, a: &Reading<T>, b: &Reading<T>) -> [[F4; 2]; 2] {
+    let zero = <[F4; 2]>::splat(0.0);
+    if a.0 != b.0 {
+        return [read_eight(row, n, a, zero), read_eight(row, n, b, zero)];
+    }
+    let x = &row[n - a.0 - (T - 1)..][..T + 7];
+    let (mut one, mut two) = (zero, zero);
+    for k in 0..T {
+        let x = <[F4; 2]>::load(&x[k..][..8]);
+        one = <[F4; 2]>::splat(a.1[T - 1 - k]).fused(x, one);
+        two = <[F4; 2]>::splat(b.1[T - 1 - k]).fused(x, two);
+    }
+    [one, two]
+}
+
+/// The output of a voice that stands still, from place `n` of the row on, added to `out`.
 #[inline(always)]
 pub fn read_still<const T: usize>(row: &[f32], n: usize, reading: Reading<T>, out: &mut [f32]) {
     let (eights, rest) = out.as_chunks_mut::<8>();
     let done = 8 * eights.len();
     for (k, eight) in eights.iter_mut().enumerate() {
-        read_eight(row, n + 8 * k, &reading).store(eight);
+        read_eight(row, n + 8 * k, &reading, <[F4; 2]>::load(eight)).store(eight);
     }
     if !rest.is_empty() {
         let mut eight = [0.0; 8];
-        read_eight(row, n + done, &reading).store(&mut eight);
+        eight[..rest.len()].copy_from_slice(rest);
+        read_eight(row, n + done, &reading, <[F4; 2]>::load(&eight)).store(&mut eight);
         rest.copy_from_slice(&eight[..rest.len()]);
     }
 }
 
-/// One output of a moving voice for the plain forms: sample `now` of its move, counted from 1. `at` gives the reading for a sample of the move.
+/// One output of a moving voice for the plain forms: sample `now` of its move.
 pub fn read_moving_plain<const T: usize>(row: &[f32], n: usize, now: u32, slow: bool, at: impl Fn(f32) -> Reading<T>) -> f32 {
     if !slow {
-        return read(row, n, at(now as f32));
+        return read(row, n, at(now as f32), 0.0);
     }
     let first = (u64::from(now) - 1) / STEP as u64 * STEP as u64;
-    let old = read(row, n, at(first as f32));
-    let new = read(row, n, at((first + STEP as u64) as f32));
+    let old = read(row, n, at(first as f32), 0.0);
+    let new = read(row, n, at((first + STEP as u64) as f32), 0.0);
     fused((u64::from(now) - first) as f32 / STEP as f32, new - old, old)
 }
 
-/// All outputs of a moving voice; `done` samples of its move are behind it.
+/// The output of a moving voice added to `out`; `done` samples of its move are behind it.
 #[inline(always)]
-pub fn read_moving<const T: usize>(row: &[f32], n: usize, done: u32, slow: bool, at: impl Fn(f32) -> Reading<T>, out: &mut [f32]) {
+pub fn read_moving<const T: usize>(row: &[f32], n: usize, done: u32, slow: bool, way: impl Way<T>, out: &mut [f32]) {
     if !slow {
         for (k, y) in out.iter_mut().enumerate() {
-            let (whole, w) = at((done + k as u32 + 1) as f32);
+            let (whole, w) = way.at((done + k as u32 + 1) as f32);
             let x = &row[n + k - whole - (T - 1)..][..T];
             let mut sum = 0.0;
             for k in 0..T {
                 sum = w[T - 1 - k].mul_add(x[k], sum);
             }
-            *y = sum;
+            *y += sum;
         }
         return;
     }
     const PARTS: [f32; STEP] = [0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0];
     let parts = <[F4; 2]>::load(&PARTS);
     let mut step = u64::from(done) / STEP as u64 * STEP as u64;
-    let mut old = at(step as f32);
-    // The place in the output where this step begins; the first one may have begun earlier.
+    let mut old = way.at(step as f32);
+    // The first step may have begun earlier.
     let mut skip = (u64::from(done) - step) as usize;
     let mut k = 0;
     while k < out.len() {
         step += STEP as u64;
-        let new = at(step as f32);
-        let (a, b) = (read_eight(row, n + k - skip, &old), read_eight(row, n + k - skip, &new));
+        let new = way.at(step as f32);
+        let [a, b] = read_eight_twice(row, n + k - skip, &old, &new);
         let y = parts.fused(b.sub(a), a);
         if skip == 0 && out.len() - k >= STEP {
-            y.store(&mut out[k..][..STEP]);
+            let out = &mut out[k..][..STEP];
+            <[F4; 2]>::load(out).add(y).store(out);
             k += STEP;
         } else {
             let mut eight = [0.0; STEP];
             y.store(&mut eight);
             let count = (STEP - skip).min(out.len() - k);
-            out[k..][..count].copy_from_slice(&eight[skip..][..count]);
+            for (out, y) in out[k..][..count].iter_mut().zip(&eight[skip..]) {
+                *out += y;
+            }
             k += count;
             skip = 0;
         }
         old = new;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Copy)]
+    struct Tone<'a> {
+        kernel: &'a Kernel,
+        pace: f32,
+    }
+
+    impl Way<8> for Tone<'_> {
+        fn at(self, sample: f32) -> Reading<8> {
+            weights(self.kernel, 40, sample.mul_add(self.pace, 1.3), f32::mul_add)
+        }
+    }
+
+    /// A tone read with a delay that moves, against the tone itself: with weights for every sample, and with the line between two readings, at the fastest pace for which
+    /// it is used and at a quarter of it. All in dB below the tone.
+    #[test]
+    fn line_between_two_readings_is_close() {
+        let kernel = Kernel::new(8, 6, 0.9, 4.0);
+        // Tones at 48 kHz, and the most that the line may leave.
+        for (freq, most) in [(1000.0, -50.0), (5000.0, -44.0), (10000.0, -44.0), (15000.0, -44.0)] {
+            let tone = |n: f64| (core::f64::consts::TAU * freq / 48000.0 * n).sin();
+            let row: Vec<f32> = (0..4100).map(|n| tone(n as f64) as f32).collect();
+            let rest = |pace: f32, slow: bool| {
+                let mut out = [0.0f32; 4000];
+                read_moving(&row, 60, 0, slow, Tone { kernel: &kernel, pace }, &mut out);
+                // The kernel lowers high tones a little; that is no error of the line, so the level is taken out.
+                let want = |n: usize| tone(60.0 + n as f64 - 3.0 - (f64::from(pace) * (n + 1) as f64 + f64::from(1.3f32)));
+                let (mut same, mut all) = (0.0, 0.0);
+                for (n, y) in out.iter().enumerate() {
+                    same += f64::from(*y) * want(n);
+                    all += want(n) * want(n);
+                }
+                let gain = same / all;
+                let far: f64 = out.iter().enumerate().map(|(n, y)| (f64::from(*y) - gain * want(n)).powi(2)).sum();
+                10.0 * (far / all / (gain * gain)).log10()
+            };
+            let [each, line, quarter_each, quarter] = [(SLOW, false), (SLOW, true), (SLOW / 4.0, false), (SLOW / 4.0, true)].map(|(pace, slow)| rest(pace, slow));
+            println!("{freq} Hz: weights for every sample {each:.1}, line {line:.1}; at a quarter of the pace {quarter_each:.1} and {quarter:.1} dB");
+            assert!(line < most && quarter < quarter_each + 1.0, "{freq}: {line} {quarter}");
+        }
     }
 }

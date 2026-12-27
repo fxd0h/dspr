@@ -747,6 +747,7 @@ pub unsafe extern "C" fn dspr_doppler(
 trait Hears {
     fn move_to(&mut self, voice: usize, toward: [f64; 3], gain: f32, samples: u32) -> bool;
     unsafe fn add(&mut self, frames: *const f32, stereo: *mut f32, count: usize);
+    unsafe fn add_to_buses(&mut self, frames: *const f32, buses: *mut f32, count: usize);
     fn reset(&mut self);
 }
 
@@ -763,6 +764,10 @@ where
     unsafe fn add(&mut self, frames: *const f32, stereo: *mut f32, count: usize) {
         // SAFETY: the caller promises `count` frames at both places.
         unsafe { Ears::add(self, from_raw_parts(frames.cast(), count), from_raw_parts_mut(stereo.cast(), count)) }
+    }
+    unsafe fn add_to_buses(&mut self, frames: *const f32, buses: *mut f32, count: usize) {
+        // SAFETY: the caller promises `count` frames at both places.
+        unsafe { Ears::add_to_buses(self, from_raw_parts(frames.cast(), count), from_raw_parts_mut(buses.cast(), count)) }
     }
     fn reset(&mut self) {
         Ears::reset(self);
@@ -793,6 +798,13 @@ pub unsafe extern "C" fn dspr_ears_add(ears: *mut dspr_ears, frames: *const f32,
         unsafe { ears.0.add(frames, stereo, count) }
     }
 }
+/// See [`Ears::add_to_buses`]. `buses` holds 16 numbers for each frame; it and `frames` must not have a common part.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_ears_add_to_buses(ears: *mut dspr_ears, frames: *const f32, buses: *mut f32, count: usize) {
+    if let (Some(ears), false, false) = (unsafe { ears.as_mut() }, frames.is_null(), buses.is_null()) {
+        unsafe { ears.0.add_to_buses(frames, buses, count) }
+    }
+}
 /// See [`Ears::reset`].
 #[no_mangle]
 pub unsafe extern "C" fn dspr_ears_reset(ears: *mut dspr_ears) {
@@ -805,6 +817,38 @@ pub unsafe extern "C" fn dspr_ears_reset(ears: *mut dspr_ears) {
 pub unsafe extern "C" fn dspr_ears_free(ears: *mut dspr_ears) {
     if !ears.is_null() {
         drop(unsafe { Box::from_raw(ears) });
+    }
+}
+
+/// The filters of a measured head, for many voices.
+pub struct dspr_ear_filters(EarFilters);
+
+/// See [`EarFilters::new`]. `model` as in [`dspr_ears_new`].
+#[no_mangle]
+pub extern "C" fn dspr_ear_filters_new(rate: f64, model: u32) -> *mut dspr_ear_filters {
+    let Some(model) = [Model::Ku100, Model::Kemar].get(model as usize).copied() else { return core::ptr::null_mut() };
+    Box::into_raw(Box::new(dspr_ear_filters(EarFilters::new(rate, model))))
+}
+/// See [`EarFilters::add`]. `buses` holds 16 numbers for each frame; it and `stereo` must not have a common part.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_ear_filters_add(filters: *mut dspr_ear_filters, buses: *const f32, stereo: *mut f32, count: usize) {
+    if let (Some(filters), false, false) = (unsafe { filters.as_mut() }, buses.is_null(), stereo.is_null()) {
+        // SAFETY: the caller promises `count` frames at both places.
+        unsafe { filters.0.add(from_raw_parts(buses.cast(), count), from_raw_parts_mut(stereo.cast(), count)) }
+    }
+}
+/// See [`EarFilters::reset`].
+#[no_mangle]
+pub unsafe extern "C" fn dspr_ear_filters_reset(filters: *mut dspr_ear_filters) {
+    if let Some(filters) = unsafe { filters.as_mut() } {
+        filters.0.reset();
+    }
+}
+/// Ends it. Null is allowed.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_ear_filters_free(filters: *mut dspr_ear_filters) {
+    if !filters.is_null() {
+        drop(unsafe { Box::from_raw(filters) });
     }
 }
 

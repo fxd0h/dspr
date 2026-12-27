@@ -174,6 +174,15 @@ void dspr_ears_add(dspr_ears* ears, const float* frames, float* stereo, size_t c
 void dspr_ears_reset(dspr_ears* ears);
 void dspr_ears_free(dspr_ears* ears);
 
+/* More than 16 voices through one bank of filters: set the buses, 16 numbers for each frame, to 0, let each dspr_ears add to them, then add the filters' output to
+   the stereo sum. Rate and model must be the same everywhere. */
+typedef struct dspr_ear_filters dspr_ear_filters;
+void dspr_ears_add_to_buses(dspr_ears* ears, const float* frames, float* buses, size_t count);
+dspr_ear_filters* dspr_ear_filters_new(double rate, uint32_t model);
+void dspr_ear_filters_add(dspr_ear_filters* filters, const float* buses, float* stereo, size_t count);
+void dspr_ear_filters_reset(dspr_ear_filters* filters);
+void dspr_ear_filters_free(dspr_ear_filters* filters);
+
 #ifdef __cplusplus
 }
 #endif
