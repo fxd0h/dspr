@@ -35,9 +35,10 @@ jobs:
           name: seen-${{ matrix.part }}
           path: seen-${{ matrix.part }}.json
   # All parts ran, every fault was found, and every test was made to fail by one of them.
+  # On ARM64 too: elsewhere the faults of the module `block` are not in the list, and the count would not fit.
   faults-together:
     needs: faults
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
