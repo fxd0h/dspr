@@ -422,19 +422,19 @@ fn filtered<const K: usize>(taps: &[[f32; 8]], frames: &[[f32; 16]], out: &mut [
     let mut end = frames.len();
     for four in fours {
         let mut f = [Eight::splat(0.0); 4];
-        for t in 0..4 {
-            f[t] = Eight::load(&four[t]);
+        for (f, tap) in f.iter_mut().zip(four) {
+            *f = Eight::load(tap);
         }
         let window = &frames[end - (K + 3)..end];
         for back in 0..K + 3 {
             let frame = &window[K + 2 - back];
             let frame = [Eight::load(&frame[..8]), Eight::load(&frame[8..])];
-            for t in 0..4 {
+            for (t, f) in f.into_iter().enumerate() {
                 // Output k reads tap t from the frame that lies K - 1 - k + t behind the newest one.
                 if back >= t && back - t < K {
                     let k = K - 1 - (back - t);
                     for ear in 0..2 {
-                        s[k][ear] = f[t].fused(frame[ear], s[k][ear]);
+                        s[k][ear] = f.fused(frame[ear], s[k][ear]);
                     }
                 }
             }

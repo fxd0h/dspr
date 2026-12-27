@@ -303,11 +303,11 @@ where
                     resampler.reset();
                 }
                 alone.iter_mut().for_each(|alone| alone.reset());
-                for v in 0..N {
+                for (v, alone) in alone.iter_mut().enumerate() {
                     for resampler in [&mut fast, &mut plain, &mut cut] {
                         resampler.move_to(v, 1.1, 0);
                     }
-                    alone[v].move_to(0, 1.1, 0);
+                    alone.move_to(0, 1.1, 0);
                 }
             }
             for (v, alone) in alone.iter_mut().enumerate() {

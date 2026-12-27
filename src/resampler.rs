@@ -446,6 +446,7 @@ fn weights(rows: &[Weights], taps: usize, g: usize, t: Eight) -> Eight {
 }
 
 /// Four outputs of one voice at once, or one: the filters of `K` outputs run side by side.
+#[allow(clippy::needless_range_loop)] // One count for two or three rows is what the compiler turns into the shortest loop.
 #[inline(always)]
 fn outputs<const K: usize, const MOVING: bool, const SAME: bool>(kernel: &Kernel, taps: usize, x: &[f32], stride: &mut Stride) -> [F4; K] {
     // Loops and not `map`, whose closures the compiler does not always put in line.
@@ -494,6 +495,7 @@ fn one(row: F4) -> f32 {
 }
 
 /// `V` voices at the same place and speed share the weights, and come out as frames.
+#[allow(clippy::needless_range_loop)] // One count for two or three rows is what the compiler turns into the shortest loop.
 #[inline(always)]
 fn together<const V: usize, const MOVING: bool>(kernel: &Kernel, taps: usize, x: [&[f32]; V], stride: &mut Stride, out: &mut [f32]) {
     for frame in out.as_chunks_mut::<V>().0 {

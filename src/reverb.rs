@@ -239,7 +239,14 @@ impl<'a, const W: usize> Tape<'a, W> {
 
     /// Sample after sample, `W` voices at once.
     #[inline(always)]
-    fn play<L: Lanes, const N: usize, const MOVING: bool>(&self, s: &mut [L; LINES], values: &mut [L; SETTINGS], steps: &[L; SETTINGS], block: &mut [[f32; N]], first: usize) {
+    fn play<L: Lanes, const N: usize, const MOVING: bool>(
+        &self,
+        s: &mut [L; LINES],
+        values: &mut [L; SETTINGS],
+        steps: &[L; SETTINGS],
+        block: &mut [[f32; N]],
+        first: usize,
+    ) {
         for (n, frame) in block[..self.count].iter_mut().enumerate() {
             if MOVING {
                 for k in 0..SETTINGS {
@@ -275,9 +282,9 @@ impl Tape<'_, 4> {
             let mut s = [F4::splat(0.0); LINES];
             for half in 0..2 {
                 let mut rows = [F4::splat(0.0); 4];
-                for k in 0..4 {
+                for (k, row) in rows.iter_mut().enumerate() {
                     let line = 4 * half + k;
-                    rows[k] = values[line].mul(get(&self.old[5 + line][n]));
+                    *row = values[line].mul(get(&self.old[5 + line][n]));
                 }
                 let mut columns = transpose(rows);
                 for column in &mut columns {

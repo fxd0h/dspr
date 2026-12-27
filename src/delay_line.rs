@@ -251,7 +251,8 @@ mod tests {
                 let far: f64 = out.iter().enumerate().map(|(n, y)| (f64::from(*y) - gain * want(n)).powi(2)).sum();
                 10.0 * (far / all / (gain * gain)).log10()
             };
-            let [each, line, quarter_each, quarter] = [(SLOW, false), (SLOW, true), (SLOW / 4.0, false), (SLOW / 4.0, true)].map(|(pace, slow)| rest(pace, slow));
+            let [each, line, quarter_each, quarter] =
+                [(SLOW, false), (SLOW, true), (SLOW / 4.0, false), (SLOW / 4.0, true)].map(|(pace, slow)| rest(pace, slow));
             println!("{freq} Hz: weights for every sample {each:.1}, line {line:.1}; at a quarter of the pace {quarter_each:.1} and {quarter:.1} dB");
             assert!(line < most && quarter < quarter_each + 1.0, "{freq}: {line} {quarter}");
         }
