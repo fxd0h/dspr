@@ -3,7 +3,7 @@
 
 [package]
 name = "dspr"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.88"
 authors = ["fxd0h <weimaraner@gmail.com>"]
@@ -18,6 +18,14 @@ documentation = "https://docs.rs/dspr"
 [features]
 # The functions of include/dspr.h.
 c-api = []
+# The module `block`: blocks of 256 samples, on ARM64 only. On other processors the feature does nothing.
+block = []
+
+# The module `block` exists on ARM64 only, so the documentation is built there.
+[package.metadata.docs.rs]
+features = ["block"]
+default-target = "aarch64-unknown-linux-gnu"
+targets = []
 
 [dev-dependencies]
 biquad = "0.6"

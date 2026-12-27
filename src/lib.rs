@@ -57,6 +57,8 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 mod biquad;
+#[cfg(all(feature = "block", target_arch = "aarch64"))]
+pub mod block;
 #[cfg(feature = "c-api")]
 pub mod c_api;
 mod comb;
