@@ -523,7 +523,9 @@ where
     }
 }
 
-/// A loop in a recording against a long recording with the loop written out: no copy may know where the loop begins or ends.
+/// A loop in a recording against a long recording with the loop written out: no copy may know where the loop begins or ends. Loops whose length is a multiple of 8, or that are kept 8
+/// times over, or that are played no faster than they were made, give the same bits. The samples of the copies of others lie elsewhere after each time around; see
+/// `a_loop_of_any_length_is_as_clean`.
 #[test]
 fn a_loop_in_a_recording_is_that_loop_written_out() {
     let players = [Quality::Quick, Quality::Good, Quality::Fine].map(|quality| Player::<1>::new(quality, 1.0));
@@ -533,14 +535,54 @@ fn a_loop_in_a_recording_is_that_loop_written_out() {
         let start = r.below(length);
         // Far louder before the loop than in it, so that the least of it that a copy keeps for the next time around is seen.
         let sound: Vec<f32> = (0..length).map(|n| r.unit() * if n < start { 1000.0 } else { 1.0 }).collect();
-        let end = start + 1 + r.below(length - start);
-        let speed = r.unit().abs() as f64 * 8.0;
+        let speed = r.unit().abs() as f64 * if round % 2 == 0 { 8.0 } else { 1.0 };
+        let around = 1 + r.below(length - start);
+        let end = start + if speed > 1.0 && around > 127 { around & !7 } else { around };
         let long: Vec<f32> = (0..40000).map(|n| if n < end { sound[n] } else { sound[start + (n - start) % (end - start)] }).collect();
         let (looped, written) = (Recording::new(&sound, start, end, 8.0), Recording::new(&long, 0, 0, 8.0));
         let (mut a, mut b) = (vec![[0.0f32]; 4000], vec![[0.0f32]; 4000]);
         players[round / 3 % 3].sharing::<1>(speed).process(&[&looped], &mut a);
         players[round / 3 % 3].sharing::<1>(speed).process(&[&written], &mut b);
         assert_same("a loop and the same written out", &a, &b);
+    }
+}
+
+/// A second voice that takes the place of a first one goes on with the same bits, beside it, in another player, and line by line; at a speed that stands still and in a move.
+#[test]
+fn a_second_voice_starts_in_step() {
+    let players = [Quality::Quick, Quality::Good].map(|quality| Player::<1>::new(quality, 1.0));
+    for round in 0..80 {
+        let mut r = Random(4100 + round as u64);
+        let sound: Vec<f32> = (0..2000).map(|_| r.unit()).collect();
+        let start = r.below(900);
+        // A third of them end.
+        let end = start + r.below(3).min(1) * (1 + r.below(1000));
+        let recording = Recording::new(&sound, start, end, 8.0);
+        let speed = r.unit().abs() as f64 * [1.0, 2.0, 8.0][round % 3];
+        let mut first = players[round % 2].sharing::<2>(speed);
+        first.move_to(1, 0.77, 0);
+        if round % 4 == 0 {
+            first.move_to(0, speed / 2.0, 100_000);
+        }
+        let outputs = r.below(4000);
+        first.process(&[&recording; 2], &mut vec![[0.0; 2]; outputs]);
+        let mut other = players[round % 2].sharing::<1>(1.0);
+        // A move tells the speed that it has reached.
+        let reached = if round % 4 == 0 { speed * (1.0 - outputs as f64 / 200_000.0) } else { speed };
+        assert!((first.speed(0) - reached).abs() < 1e-5, "{} in place of {reached}", first.speed(0));
+        let (now, place) = (first.speed(0), first.place(0));
+        other.go_to_place(0, place);
+        first.go_to_place(1, place);
+        assert_eq!((other.place(0), first.place(1)), (place, place));
+        first.move_to(0, now, 0);
+        first.move_to(1, now, 0);
+        other.move_to(0, now, 0);
+        let (mut a, mut b) = (vec![[0.0f32; 2]; 700], vec![[0.0f32; 1]; 700]);
+        first.process(&[&recording; 2], &mut a);
+        other.process_plain(&[&recording], &mut b);
+        let sides = [0, 1].map(|v| a.iter().map(|frame| [frame[v]]).collect::<Vec<[f32; 1]>>());
+        assert_same("two voices in step", &sides[0], &sides[1]);
+        assert_same("a voice in step in another player", &sides[0], &b);
     }
 }
 

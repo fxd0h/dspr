@@ -223,6 +223,17 @@ where
                 dspr_player_process(c, list.as_ptr(), a.as_mut_ptr().cast(), 900);
                 rust.process(&chosen.map(|k| &recordings[k]), &mut b);
                 assert_same("player", &a, &b);
+                for v in 0..N {
+                    let place = dspr_player_place(c, v);
+                    assert_eq!((place, dspr_player_speed(c, v)), (rust.place(v), rust.speed(v)));
+                    let recording = &recordings[chosen[v]];
+                    assert_eq!(dspr_recording_sample_at(c_recordings[chosen[v]], place), recording.sample_at(place));
+                    assert_eq!(dspr_recording_samples(c_recordings[chosen[v]]), recording.samples());
+                }
+                let place = rust.place(0) + 12345;
+                assert!(dspr_player_go_to_place(c, last, place) && !dspr_player_go_to_place(c, N, 1));
+                rust.go_to_place(last, place);
+                assert_eq!((dspr_player_place(c, N), dspr_player_speed(c, N)), (0, 0.0));
                 for (c_recording, recording) in c_recordings.iter().zip(&recordings) {
                     assert_eq!(dspr_player_ended(c, last, *c_recording), rust.ended(last, recording));
                 }
@@ -342,6 +353,8 @@ fn wrong_calls_do_nothing() {
         assert!(dspr_player_new(3, 0, 1.0).is_null() && dspr_player_new(1, 5, 1.0).is_null() && dspr_recording_new(null(), 1.0).is_null());
         assert!(dspr_recording_new(&dspr_sound { samples: null(), length: 1 << 28, loop_start: 0, loop_end: 0 }, 1.0).is_null());
         assert!(!dspr_player_move_to(null_mut(), 0, 1.0, 0) && !dspr_player_go_to(null_mut(), 0, 0) && !dspr_player_ended(null(), 0, null()));
+        assert!(!dspr_player_go_to_place(null_mut(), 0, 0) && dspr_player_place(null(), 0) == 0 && dspr_player_speed(null(), 0) == 0.0);
+        assert!(dspr_recording_samples(null()) == 0 && dspr_recording_sample_at(null(), 1 << 32) == 0.0);
         dspr_player_process(null_mut(), null(), frames.as_mut_ptr(), 4);
         let player = dspr_player_new(1, 2, 1.0);
         dspr_player_process(player, null(), frames.as_mut_ptr(), 4);

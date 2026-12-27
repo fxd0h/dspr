@@ -2,9 +2,9 @@
 // Copyright (C) 2026 fxd0h <weimaraner@gmail.com>
 
 use crate::design::limited;
-use crate::kernel::{half_band, stay, Family, Kernel, Span, ONE};
-use crate::lanes::{fused, run, Voices, Width, Work};
-use crate::resampler::{filtered, follow, one_table, put, spanned, steps, Stride, Walk, PART, SIDE};
+use crate::kernel::{half_band, stay, Blend, Family, Kernel, Span, ONE};
+use crate::lanes::{fused, run, Lanes, Voices, Width, Work};
+use crate::resampler::{filtered, follow, one_table, put, spanned, steady, steps, Stride, Walk, PART, SIDE};
 use crate::Quality;
 use std::sync::Arc;
 
@@ -13,36 +13,29 @@ const GUARD: usize = 128;
 /// So many samples behind the start of a loop, or behind the end of a sound, no copy knows anything of what was before: the half-band filters reach back 127 (1 + 2 + 4) samples and the
 /// longest window 64 of the last copy, together 1,401.
 const CALM: usize = 1408;
+/// A loop shorter than this is kept 8 times over, so that a voice need not go around at every other output.
+const SHORT: usize = 128;
 
 /// A sound in memory for a [`Player`], with copies of a half, a quarter and an eighth of its samples, so that a fast voice reads no more samples than a slow one.
 ///
 /// Sample m of copy l lies at the place `2^l m` of the sound, so no copy is late against another. Each is made from the one before it through a half-band filter of 255 weights, which keeps
 /// 94 % of the band and takes 108 dB off what would fold back below that.
 ///
-/// Memory, in samples: with e samples before the end of the loop and L in it, copy l has about `e / 2^l + L`, or `e / 2^l + L / 2^l` if `2^l` divides L. So a loop whose length is a
-/// multiple of 8 takes less.
+/// Memory, in samples: with e samples before the end of the loop, or in a sound without one, and L in the loop, copy l has about `(e + L + 1408) / 2^l`. A loop shorter than 128 samples
+/// is kept 8 times over. [`samples`](Recording::samples) tells the sum.
+///
+/// The place of a voice goes around in samples of the sound, whatever L is. If `2^l` does not divide L, the samples of copy l lie elsewhere in the loop after each time around.
+/// The voice reads between them in any case, so this moves nothing; it only changes the small error of reading between samples.
 #[derive(Clone, Debug)]
 pub struct Recording {
-    copies: Vec<Copied>,
+    copies: Vec<Vec<f32>>,
     /// From here on the sound repeats itself, or behind here it is silent.
     calm: u64,
-    looped: bool,
-}
-
-#[derive(Clone, Debug)]
-struct Copied {
-    x: Vec<f32>,
-    /// Samples of the sound after which this copy repeats itself; 0 without a loop.
+    /// Samples after which it repeats itself; 0 without a loop.
     around: u64,
-}
-
-impl Copied {
-    /// Any sample of a copy that is `calm` samples long before it repeats itself or ends.
-    fn at(&self, m: i64, calm: u64, level: usize) -> f64 {
-        let (calm, around) = ((calm >> level) as i64, (self.around >> level) as i64);
-        let m = if around > 0 && m >= calm + around { calm + (m - calm) % around } else { m };
-        usize::try_from(m + GUARD as i64).ok().and_then(|m| self.x.get(m)).map_or(0.0, |x| f64::from(*x))
-    }
+    /// The loop in the sound: its end and its length.
+    end: u64,
+    length: u64,
 }
 
 impl Recording {
@@ -54,55 +47,64 @@ impl Recording {
     pub fn new(sound: &[f32], start: usize, end: usize, highest: f64) -> Self {
         assert!(sound.len() < 1 << 28, "a recording of {} samples is too long", sound.len());
         let end = end.min(sound.len());
-        let looped = start < end;
+        let length = end.saturating_sub(start);
         let highest = limited(highest, 1.0, 8.0);
         let top = (0..3).find(|top| f64::from(1u32 << top) * 1.9375 >= highest).unwrap_or(3);
-        let calm = ((if looped { start } else { sound.len() }) + CALM).next_multiple_of(8);
-        let around = |level: u32| if looped { ((end - start) as u64) << level.saturating_sub((end - start).trailing_zeros()) } else { 0 };
-        let count = |level: u32| ((calm as u64 + around(level)) >> level) as usize + 2 * GUARD;
-        let first = (0..count(0)).map(|n| match n.checked_sub(GUARD) {
-            Some(n) if looped && n >= end => sound[start + (n - start) % (end - start)],
+        let calm = ((if length > 0 { start } else { sound.len() }) + CALM).next_multiple_of(8);
+        let around = if length < SHORT { 8 * length } else { length };
+        let count = |level: u32| ((calm + around) >> level) + 2 * GUARD;
+        // The half-band filters look ahead, so while they are made the copies are longer by what the next ones need.
+        let more = |level: u32| if length > 0 { (GUARD + 127) * ((1 << (top - level)) - 1) } else { 0 };
+        let first = (0..count(0) + more(0)).map(|n| match n.checked_sub(GUARD) {
+            Some(n) if length > 0 && n >= end => sound[start + (n - start) % length],
             Some(n) => sound.get(n).copied().unwrap_or(0.0),
             None => 0.0,
         });
-        let mut copies = vec![Copied { x: first.collect(), around: around(0) }];
+        let mut copies: Vec<Vec<f32>> = vec![first.collect()];
         let weights = half_band();
         for level in 1..=top {
             let from = &copies[level as usize - 1];
-            let at = |m: i64| from.at(m, calm as u64, level as usize - 1);
+            let at = |m: i64| usize::try_from(m + GUARD as i64).ok().and_then(|m| from.get(m)).map_or(0.0, |x| f64::from(*x));
             let one = |n: usize| {
                 let m = 2 * (n as i64 - GUARD as i64);
                 let sides = weights.iter().enumerate().map(|(k, w)| (2 * k as i64 + 1, w));
                 sides.fold(0.5 * at(m), |sum, (k, w)| sum + w * (at(m - k) + at(m + k))) as f32
             };
-            let x = (0..count(level)).map(one).collect();
-            copies.push(Copied { x, around: around(level) });
+            let next = (0..count(level) + more(level)).map(one).collect();
+            copies.push(next);
         }
-        Recording { copies, calm: calm as u64, looped }
+        for (level, copy) in (0..).zip(&mut copies) {
+            copy.truncate(count(level));
+            copy.shrink_to_fit();
+        }
+        Recording { copies, calm: calm as u64, around: around as u64, end: end as u64, length: length as u64 }
     }
 
     /// Samples in all copies together.
     pub fn samples(&self) -> usize {
-        self.copies.iter().map(|copy| copy.x.len()).sum()
+        self.copies.iter().map(Vec::len).sum()
     }
 
-    /// Where a copy has the sample for a place, and how far that is from its end: both in 1 / 2^32 of a sample of the sound.
+    /// Which sample of the sound a [`place`](Player::place) is, with its part: behind the end of a loop that is one in the loop.
+    pub fn sample_at(&self, place: u64) -> f64 {
+        let (end, length) = (self.end << 32, self.length << 32);
+        let place = if length > 0 && place >= end { end - length + (place - end) % length } else { place };
+        place as f64 / ONE as f64
+    }
+
+    /// Whether nothing comes from this place on.
     #[inline(always)]
-    fn folded(&self, place: u64, level: usize) -> (u64, u64) {
-        let (calm, around) = (self.calm << 32, self.copies[level].around << 32);
-        let end = calm + around;
-        let place = if self.looped && place >= end { calm + (place - calm) % around } else { place };
-        (place, end - place)
+    fn silent(&self, place: u64) -> bool {
+        self.around == 0 && place >= self.calm << 32
     }
 
     /// The place after a step: once around, or no farther than the silence.
     #[inline(always)]
     fn within(&self, place: u64) -> u64 {
-        let calm = self.calm << 32;
-        let around = self.copies.last().map_or(0, |copy| copy.around) << 32;
+        let (calm, around) = (self.calm << 32, self.around << 32);
         if place < calm + around {
             place
-        } else if self.looped {
+        } else if around > 0 {
             calm + (place - calm) % around
         } else {
             calm
@@ -112,7 +114,7 @@ impl Recording {
     /// The samples from the first one of the window for a place in the copy on.
     #[inline(always)]
     fn window(&self, place: u64, level: usize, taps: usize) -> &[f32] {
-        &self.copies[level].x[(place >> (32 + level)) as usize + GUARD + 1 - taps / 2..]
+        &self.copies[level][(place >> (32 + level)) as usize + GUARD + 1 - taps / 2..]
     }
 }
 
@@ -156,6 +158,8 @@ enum Stage<'a> {
 pub struct Player<const N: usize> {
     octave: Arc<Octave>,
     walk: [Walk; N],
+    /// For each voice.
+    blends: Vec<Blend>,
 }
 
 impl Octave {
@@ -192,7 +196,7 @@ impl<const N: usize> Player<N>
 where
     Voices: Width<N>,
 {
-    /// All voices at the start of their recordings and at the same speed. The tables take 0.07 MB for `Quick`, 0.4 MB for `Good` and 3.7 MB for `Fine`. `Linear` and `Cubic` count as `Quick`. This allocates and computes the tables; a clone, and what
+    /// All voices at the start of their recordings and at the same speed. The tables take 0.07 MB for `Quick`, 0.4 MB for `Good` and 3.7 MB for `Fine`, and each voice 4 KB, 25 KB or 0.26 MB for one of its own while its speed stands still. `Linear` and `Cubic` count as `Quick`. This allocates and computes the tables; a clone, and what
     /// [`sharing`](Player::sharing) gives, have the same ones.
     pub fn new(quality: Quality, speed: f64) -> Self {
         let (taps, places, half, beta) = quality.filter().or(Quality::Quick.filter()).unwrap_or((8, 6, 0.9, 4.0));
@@ -212,7 +216,8 @@ where
 
     fn of(octave: Arc<Octave>, speed: f64) -> Self {
         let speed = steps(speed);
-        Player { octave, walk: [Walk { place: 0, speed, add: 0, target: speed, left: 0 }; N] }
+        let blends = octave.family.blends(N);
+        Player { octave, blends, walk: [Walk { place: 0, speed, add: 0, target: speed, left: 0 }; N] }
     }
 
     /// Moves the speed of one voice, as [`Resampler::move_to`](crate::Resampler::move_to).
@@ -231,6 +236,49 @@ where
         self.walk[voice].place = (sample.min(1 << 30) as u64) << 32;
     }
 
+    /// Where a voice is in its recording: the place of its next output, in 1 / 2^32 of a sample. Give it to [`go_to_place`](Player::go_to_place) for another voice, here or in another
+    /// player, and that one starts in step, to the last bit. In a loop the place may lie behind the end of the sound, by some times around;
+    /// [`Recording::sample_at`] tells which sample that is.
+    ///
+    /// ```
+    /// use dspr::{Player, Quality, Recording};
+    ///
+    /// let sound: Vec<f32> = (0..999).map(|n| (n as f32 * 0.05).sin()).collect();
+    /// let recording = Recording::new(&sound, 0, 999, 2.0);
+    /// let mut player = Player::<2>::new(Quality::Good, 1.3);
+    /// let mut block = [[0.0f32; 2]; 256];
+    /// player.process(&[&recording; 2], &mut block);
+    /// // The second voice has played something else until now.
+    /// player.go_to(1, 500);
+    /// player.process(&[&recording; 2], &mut block);
+    /// // Now it joins the first one.
+    /// player.go_to_place(1, player.place(0));
+    /// player.process(&[&recording; 2], &mut block);
+    /// assert!(block.iter().all(|[first, second]| first == second));
+    /// ```
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn place(&self, voice: usize) -> u64 {
+        self.walk[voice].place
+    }
+
+    /// As [`go_to`](Player::go_to), for a [`place`](Player::place) between two samples.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn go_to_place(&mut self, voice: usize, place: u64) {
+        self.walk[voice].place = place.min(1 << 62);
+    }
+
+    /// How fast a voice is now. During a move that is the speed it has reached, so a voice that joins another one needs this too: `move_to(voice, player.speed(other), 0)`.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn speed(&self, voice: usize) -> f64 {
+        self.walk[voice].speed as f64 / ONE as f64
+    }
+
     /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another recording. It begins at the start of that; for another place
     /// call [`go_to`](Player::go_to) after this. Its speed stays, and a move of it ends at its target. No memory is asked for, so it may be called from the thread of the
     /// sound. If the voice was loud this is heard as a click: fade it out first.
@@ -247,7 +295,7 @@ where
     /// # Panics
     /// If there is no such voice.
     pub fn ended(&self, voice: usize, recording: &Recording) -> bool {
-        !recording.looped && self.walk[voice].place >= recording.calm << 32
+        recording.silent(self.walk[voice].place)
     }
 
     /// Fills the output. Each voice goes on in its recording by itself; with another recording it goes on at the same place in that one.
@@ -263,14 +311,11 @@ where
             walk.place = recording.within(walk.place);
             for frame in output.iter_mut() {
                 walk.turn();
-                if !recording.looped && walk.place >= recording.calm << 32 {
+                if recording.silent(walk.place) {
                     frame[v] = 0.0;
                     continue;
                 }
-                let read = |level: u32, taps: usize| {
-                    let place = recording.folded(walk.place, level as usize).0;
-                    (&recording.window(place, level as usize, taps)[..taps], (place >> level) as u32)
-                };
+                let read = |level: u32, taps: usize| (&recording.window(walk.place, level as usize, taps)[..taps], (walk.place >> level) as u32);
                 let (level, stage, ..) = octave.stage(walk.speed, top);
                 let first = |level: u32| {
                     let (x, place) = read(level, octave.family.first_taps);
@@ -296,7 +341,7 @@ where
 
 /// Some outputs of `V` voices at one pace, or of one: as many as one filter does. Tells how many.
 #[inline(always)]
-fn go<const V: usize>(octave: &Octave, recordings: &[&Recording; V], walk: &mut [Walk; V], out: &mut [f32]) -> usize {
+fn go<const V: usize>(octave: &Octave, recordings: &[&Recording; V], walk: &mut [Walk; V], blend: &mut Blend, out: &mut [f32]) -> usize {
     let mut now = out.len() / V;
     let lead = &mut walk[0];
     if lead.left == 1 {
@@ -310,13 +355,10 @@ fn go<const V: usize>(octave: &Octave, recordings: &[&Recording; V], walk: &mut 
         now = now.min(lead.left as usize - 1).min(stay(above, to, first, lead.add));
         fastest = fastest.max(lead.speed.wrapping_add_signed(lead.add * now as i64));
     }
-    let levels = if matches!(stage, Stage::Change) { level..=level + 1 } else { level..=level };
     for v in 0..V {
-        for level in levels.clone() {
-            let room = recordings[v].folded(walk[v].place, level as usize).1 - 1;
-            if (now as u64 - 1).saturating_mul(fastest) > room {
-                now = (room / fastest) as usize + 1;
-            }
+        let room = ((recordings[v].calm + recordings[v].around) << 32) - walk[v].place - 1;
+        if (now as u64 - 1).saturating_mul(fastest) > room {
+            now = (room / fastest) as usize + 1;
         }
     }
     let lead = walk[0];
@@ -325,7 +367,7 @@ fn go<const V: usize>(octave: &Octave, recordings: &[&Recording; V], walk: &mut 
     let begin = |level: u32, taps: usize| {
         let mut windows = [&[][..]; V];
         for v in 0..V {
-            windows[v] = recordings[v].window(recordings[v].folded(walk[v].place, level as usize).0, level as usize, taps);
+            windows[v] = recordings[v].window(walk[v].place, level as usize, taps);
         }
         (windows, Stride { place: lead.place & ((1 << (32 + level)) - 1), speed: lead.speed, add: lead.add, shift: level })
     };
@@ -337,7 +379,7 @@ fn go<const V: usize>(octave: &Octave, recordings: &[&Recording; V], walk: &mut 
             if moving {
                 follow::<V, true>(&octave.family, span, x, &mut stride, out);
             } else {
-                follow::<V, false>(&octave.family, span, x, &mut stride, out);
+                steady::<V>(&octave.family, span, blend, x, &mut stride, out);
             }
             end = stride;
         }
@@ -360,7 +402,9 @@ fn go<const V: usize>(octave: &Octave, recordings: &[&Recording; V], walk: &mut 
             for (frame, second) in out.as_chunks_mut::<V>().0.iter_mut().zip(second.as_chunks::<V>().0) {
                 speed = if moving { speed.wrapping_add_signed(lead.add) } else { speed };
                 let u = change(speed, level);
-                frame.iter_mut().zip(second).for_each(|(y, second)| *y = fused(*second - *y, u, *y));
+                for (y, second) in frame.iter_mut().zip(second) {
+                    *y = Lanes::fused(*second - *y, u, *y);
+                }
             }
         }
     }
@@ -380,13 +424,13 @@ where
 {
     #[inline(always)]
     fn voices<const V: usize>(&mut self, first: usize) {
-        let Run(Player { octave, walk }, recordings, output) = self;
+        let Run(Player { octave, walk, blends }, recordings, output) = self;
+        let blends = &mut blends[first..][..V];
         let recordings: [&Recording; V] = core::array::from_fn(|v| recordings[first + v]);
         let mut now: [Walk; V] = core::array::from_fn(|v| walk[first + v]);
         for v in 0..V {
             now[v].place = recordings[v].within(now[v].place);
         }
-        let silent = |walk: &Walk, recording: &Recording| !recording.looped && walk.place >= recording.calm << 32;
         let mut frames = [0.0f32; SIDE * PART];
         let mut out = [[0.0f32; PART]; SIDE];
         for part in output.chunks_mut(PART) {
@@ -395,10 +439,10 @@ where
             while V > 1 && done < part.len() {
                 let same = |walk: &Walk| Walk { place: walk.place & ((1 << 35) - 1), ..*walk };
                 let one = same(&now[0]);
-                if !(0..V).all(|v| same(&now[v]) == one && !silent(&now[v], recordings[v]) && recordings[v].copies.len() == recordings[0].copies.len()) {
+                if !(0..V).all(|v| same(&now[v]) == one && !recordings[v].silent(now[v].place) && recordings[v].copies.len() == recordings[0].copies.len()) {
                     break;
                 }
-                done += go::<V>(octave, &recordings, &mut now, &mut frames[V * done..V * part.len()]);
+                done += go::<V>(octave, &recordings, &mut now, &mut blends[0], &mut frames[V * done..V * part.len()]);
             }
             for (frame, from) in part[..done].iter_mut().zip(frames.as_chunks::<V>().0) {
                 frame[first..][..V].copy_from_slice(from);
@@ -410,12 +454,12 @@ where
             for v in 0..V {
                 let mut alone = 0;
                 while alone < rest {
-                    if silent(&now[v], recordings[v]) {
+                    if recordings[v].silent(now[v].place) {
                         out[v][alone..rest].fill(0.0);
                         (alone..rest).for_each(|_| now[v].turn());
                         break;
                     }
-                    alone += go::<1>(octave, &[recordings[v]], core::array::from_mut(&mut now[v]), &mut out[v][alone..rest]);
+                    alone += go::<1>(octave, &[recordings[v]], core::array::from_mut(&mut now[v]), &mut blends[v], &mut out[v][alone..rest]);
                 }
             }
             put::<V, N>(&out, &mut part[done..], first);
@@ -433,7 +477,12 @@ where
         match N {
             1 => self.voices::<1>(0),
             2 => self.voices::<2>(0),
-            _ => (0..N).step_by(SIDE).for_each(|first| self.voices::<SIDE>(first)),
+            // A loop and not `for_each`: its closure would be a function of its own, which on x86-64 does not have the instructions that `run` has asked for.
+            _ => {
+                for first in (0..N).step_by(SIDE) {
+                    self.voices::<SIDE>(first);
+                }
+            }
         }
     }
 

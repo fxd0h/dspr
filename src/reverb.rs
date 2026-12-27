@@ -381,9 +381,14 @@ where
             let left = self.1.len() - from;
             let (count, moving) = self.0.set.stretch(left);
             if N < 4 {
-                (0..N).for_each(|v| self.voices::<f32, 1>(v, from, count, moving));
+                for v in 0..N {
+                    self.voices::<f32, 1>(v, from, count, moving);
+                }
             } else {
-                (0..N).step_by(4).for_each(|v| self.voices::<F4, 4>(v, from, count, moving));
+                // No `for_each` here and above: on x86-64 its closure would not have the instructions that `run` has asked for.
+                for v in (0..N).step_by(4) {
+                    self.voices::<F4, 4>(v, from, count, moving);
+                }
             }
             from += count;
         }

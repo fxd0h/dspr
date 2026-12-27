@@ -26,27 +26,43 @@ step "tests"
 
 step "documentation"
 RUSTDOCFLAGS="-D warnings" "$cargo" doc --no-deps --features c-api,block --quiet
+# As docs.rs does it, with the names of the features. That is not yet in stable Rust, hence the variable.
+RUSTC_BOOTSTRAP=1 RUSTDOCFLAGS="--cfg docsrs -D warnings" "$cargo" doc --no-deps --all-features --quiet --target-dir "$out/docs-rs"
 
 step "examples"
 mkdir -p "$out"
 "$cargo" run --release --quiet --example equalize_wav -- --make "$out/in.wav"
 "$cargo" run --release --quiet --example equalize_wav -- "$out/in.wav" "$out/out.wav"
 "$cargo" run --release --quiet --example how_many_voices
+"$cargo" run --release --quiet --example how_much_memory
 "$cargo" run --release --quiet --example around -- "$out/around.wav"
+"$cargo" run --release --quiet --example engine -- "$out/engine.wav"
+"$cargo" run --release --quiet --example in_step
+"$cargo" run --release --quiet --example room -- "$out/room.wav"
+"$cargo" run --release --quiet --example outputs
+"$cargo" run --release --quiet --example passing_car -- "$out/passing_car.wav"
+"$cargo" run --release --quiet --features block --example block
 
 step "C, C++ and Swift"
 "$cargo" rustc --release --lib --features c-api --crate-type staticlib --quiet
 libs=$(dirname "$out")/release
-${CC:-cc} -std=c11 -Wall -Wextra -Werror -Iinclude examples/c_example.c "$libs/libdspr.a" -lm -o "$out/c_example"
-"$out/c_example"
-${CXX:-c++} -Wall -Wextra -Werror -x c++ -Iinclude examples/c_example.c -x none "$libs/libdspr.a" -lm -o "$out/cpp_example"
-"$out/cpp_example"
+for name in c_example c_player; do
+  ${CC:-cc} -std=c11 -Wall -Wextra -Werror -Iinclude "examples/$name.c" "$libs/libdspr.a" -lm -o "$out/$name"
+  "$out/$name"
+  ${CXX:-c++} -Wall -Wextra -Werror -x c++ -Iinclude "examples/$name.c" -x none "$libs/libdspr.a" -lm -o "$out/$name.cpp"
+  "$out/$name.cpp"
+done
 if command -v swiftc > /dev/null; then
-  swiftc -O -module-cache-path "$out/swift" -I include -L "$libs" examples/example.swift -o "$out/swift_example"
-  "$out/swift_example"
+  for name in example player; do
+    swiftc -O -module-cache-path "$out/swift" -I include -L "$libs" "examples/$name.swift" -o "$out/swift_$name"
+    "$out/swift_$name"
+  done
 else
   echo "no Swift here, left out"
 fi
+
+step "package"
+python3 -I tools/package.py
 
 if [ "${1:-}" = --faults ]; then
   step "planted faults"

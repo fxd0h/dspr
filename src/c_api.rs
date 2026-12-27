@@ -809,11 +809,25 @@ pub unsafe extern "C" fn dspr_recording_free(recording: *mut dspr_recording) {
     }
 }
 
+/// See [`Recording::samples`]: samples in all copies together. 0 for null.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_recording_samples(recording: *const dspr_recording) -> usize {
+    unsafe { recording.as_ref() }.map_or(0, |recording| recording.0.samples())
+}
+/// See [`Recording::sample_at`]. 0 for null.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_recording_sample_at(recording: *const dspr_recording, place: u64) -> f64 {
+    unsafe { recording.as_ref() }.map_or(0.0, |recording| recording.0.sample_at(place))
+}
+
 trait FromMemory {
     fn sharing(&self, voices: usize, speed: f64) -> *mut dspr_player;
     fn move_to(&mut self, voice: usize, speed: f64, samples: u32) -> bool;
     fn go_to(&mut self, voice: usize, sample: usize) -> bool;
     fn reset_voice(&mut self, voice: usize) -> bool;
+    fn go_to_place(&mut self, voice: usize, place: u64) -> bool;
+    fn place(&self, voice: usize) -> u64;
+    fn speed(&self, voice: usize) -> f64;
     fn ended(&self, voice: usize, recording: &Recording) -> bool;
     unsafe fn process(&mut self, recordings: *const *const dspr_recording, frames: *mut f32, count: usize);
 }
@@ -842,6 +856,26 @@ where
             Player::reset_voice(self, voice);
         }
         voice < N
+    }
+    fn go_to_place(&mut self, voice: usize, place: u64) -> bool {
+        if voice < N {
+            Player::go_to_place(self, voice, place);
+        }
+        voice < N
+    }
+    fn place(&self, voice: usize) -> u64 {
+        if voice < N {
+            Player::place(self, voice)
+        } else {
+            0
+        }
+    }
+    fn speed(&self, voice: usize) -> f64 {
+        if voice < N {
+            Player::speed(self, voice)
+        } else {
+            0.0
+        }
     }
     fn ended(&self, voice: usize, recording: &Recording) -> bool {
         voice < N && Player::ended(self, voice, recording)
@@ -881,6 +915,21 @@ pub unsafe extern "C" fn dspr_player_move_to(player: *mut dspr_player, voice: us
 #[no_mangle]
 pub unsafe extern "C" fn dspr_player_go_to(player: *mut dspr_player, voice: usize, sample: usize) -> bool {
     unsafe { player.as_mut() }.is_some_and(|player| player.0.go_to(voice, sample))
+}
+/// See [`Player::go_to_place`].
+#[no_mangle]
+pub unsafe extern "C" fn dspr_player_go_to_place(player: *mut dspr_player, voice: usize, place: u64) -> bool {
+    unsafe { player.as_mut() }.is_some_and(|player| player.0.go_to_place(voice, place))
+}
+/// See [`Player::place`]. 0 for a voice that is not there, and for null.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_player_place(player: *const dspr_player, voice: usize) -> u64 {
+    unsafe { player.as_ref() }.map_or(0, |player| player.0.place(voice))
+}
+/// See [`Player::speed`]. 0 for a voice that is not there, and for null.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_player_speed(player: *const dspr_player, voice: usize) -> f64 {
+    unsafe { player.as_ref() }.map_or(0.0, |player| player.0.speed(voice))
 }
 /// See [`Player::reset_voice`]. False for a voice that is not there, and for null.
 #[no_mangle]

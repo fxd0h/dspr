@@ -3,6 +3,7 @@
 
 //! The table for reading a sound between its samples: a sine cardinal under a Kaiser window, as rows of weights for places from one sample to the next.
 
+use crate::lanes::{Lanes, F4};
 use crate::math::{bessel, sin};
 use core::f64::consts::PI;
 
@@ -12,7 +13,7 @@ use core::f64::consts::PI;
 pub struct Weights(pub [f32; 8]);
 
 /// `(1 << steps) + 1` rows of `taps` weights, a multiple of 8. Weight k of row r belongs to the sample `k - (taps / 2 - 1)` when the place is `r / 2^steps`.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Kernel {
     /// Eights in a row.
     eights: usize,
@@ -133,6 +134,20 @@ impl Family {
         &self.spans
     }
 
+    /// Room for the tables between those of a span, one for each voice.
+    pub fn blends(&self, voices: usize) -> Vec<Blend> {
+        let most = self.spans.iter().map(|span| span.taps / 8 * ((1 << span.steps) + 1)).max().unwrap_or(0);
+        let one = |_| Blend {
+            kernel: Kernel { eights: 0, steps: 0, rows: vec![Weights([0.0; 8]); most] },
+            made: [0; 9],
+            missing: 0,
+            next: 0,
+            above: u64::MAX,
+            part: 0.0,
+        };
+        (0..voices).map(one).collect()
+    }
+
     /// Weights in the longest row.
     pub fn taps(&self) -> usize {
         self.spans.last().map_or(self.first_taps, |span| span.taps)
@@ -166,6 +181,72 @@ impl Family {
         let edge = (span.fast_taps - span.taps) / 2;
         let rows = |from: usize, taps: usize| self.rows[from..][..((1 << span.steps) + 1) * taps - (taps - span.taps) / 2].as_chunks::<8>().0;
         Tables { span, eights: span.taps / 8, fast_eights: span.fast_taps / 8, slow: rows(span.slow, span.taps), fast: rows(span.fast + edge, span.fast_taps) }
+    }
+}
+
+/// Rows that a [`Blend`] makes at each go though nobody has asked for them.
+const MORE: usize = 8;
+
+/// The table between the two of a span, for a voice whose speed stands still. Its rows are made when they are first needed, with room asked for before.
+#[derive(Clone, Debug)]
+pub struct Blend {
+    kernel: Kernel,
+    /// Which rows are made, and how many are not.
+    made: [u64; 9],
+    missing: usize,
+    /// All rows before this one are made.
+    next: usize,
+    /// What it is for: the span and the part of the way through it.
+    above: u64,
+    part: f32,
+}
+
+impl Blend {
+    /// Whether the voice had this speed the last time too. If not, it is taken note of: a speed that changes all the time shall make no rows.
+    #[inline(always)]
+    pub fn again(&mut self, span: &Span, part: f32) -> bool {
+        let again = (self.above, self.part) == (span.above, part);
+        if !again {
+            (self.above, self.part, self.made, self.missing, self.next) = (span.above, part, [0; 9], (1 << span.steps) + 1, 0);
+            (self.kernel.eights, self.kernel.steps) = (span.taps / 8, span.steps);
+        }
+        again
+    }
+
+    /// The table, with the rows for these places.
+    #[inline(always)]
+    pub fn with(&mut self, tables: &Tables, places: impl Iterator<Item = u32>) -> &Kernel {
+        if self.missing > 0 {
+            for place in places {
+                let row = (place >> (32 - self.kernel.steps)) as usize;
+                self.make(tables, row);
+                self.make(tables, row + 1);
+            }
+            // Some speeds never need some of the rows. A few more each time, and soon nobody has to look which are there.
+            for _ in 0..MORE.min(self.missing) {
+                while self.made[self.next / 64] >> (self.next % 64) & 1 == 1 {
+                    self.next += 1;
+                }
+                self.make(tables, self.next);
+            }
+        }
+        &self.kernel
+    }
+
+    #[inline(always)]
+    fn make(&mut self, tables: &Tables, row: usize) {
+        let (word, bit) = (row / 64, 1 << (row % 64));
+        if self.made[word] & bit == 0 {
+            self.made[word] |= bit;
+            self.missing -= 1;
+            let eights = tables.eights;
+            let (slow, fast) = (&tables.slow[row * eights..][..eights], &tables.fast[row * tables.fast_eights..][..eights]);
+            let part = <[F4; 2]>::splat(self.part);
+            for ((to, a), b) in self.kernel.rows[row * eights..][..eights].iter_mut().zip(slow).zip(fast) {
+                let a = <[F4; 2]>::load(a);
+                <[F4; 2]>::load(b).sub(a).fused(part, a).store(&mut to.0);
+            }
+        }
     }
 }
 

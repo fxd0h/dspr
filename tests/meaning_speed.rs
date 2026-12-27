@@ -239,7 +239,8 @@ fn from_memory(players: &Player<1>, recording: &Recording, speed: f64, count: us
     out.into_iter().map(|[y]| y).collect()
 }
 
-/// The same limits from a recording with copies. The tone is a loop of 4,800 samples, so the test also goes over its seam.
+/// The same limits from a recording with copies. The tone is a loop, so the test also goes over its seam. The copies hold no whole number of samples of the loops of 4,801 and 1,021
+/// samples, which are primes.
 #[test]
 fn a_recording_has_its_whole_band_at_every_speed() {
     let mut wrong = Vec::new();
@@ -247,24 +248,95 @@ fn a_recording_has_its_whole_band_at_every_speed() {
         let players = Player::<1>::new(quality, 1.0);
         for speed in SPEEDS {
             for (n, out) in [1000.0, 5000.0, 10000.0, 15000.0].into_iter().enumerate() {
-                let freq = (out / RATE / speed * 4800.0f64).round().max(1.0) / 4800.0;
-                if freq > 15000.0 / RATE {
-                    continue;
-                }
-                let sound: Vec<f32> = (0..4800).map(|n| sine(freq)(n as f64) as f32).collect();
-                let out_sound = from_memory(&players, &Recording::new(&sound, 0, 4800, 8.0), speed, 9000);
-                let (level, rest) = tone_and_rest(&out_sound[800..], |k| freq * steps(speed) * k as f64);
-                // Against the tone itself: also a copy that is late would show.
-                let off = |k: usize| out_sound[k] as f64 - sine(freq * steps(speed))(k as f64);
-                let late = 10.0 * ((800..9000).map(|k| off(k).powi(2)).sum::<f64>() / 4100.0).log10();
-                println!("Player {quality:?} speed {speed} {out} Hz: level {level:.3} dB, rest {rest:.1} dB, from the tone itself {late:.1} dB");
-                if level.abs() > loss[n / 3] || rest > below || late > if quality == Quality::Quick { -26.0 } else { below + 25.0 } {
-                    wrong.push(format!("{quality:?} {speed} {out}: {level} {rest} {late}"));
+                for around in [4800, 4801, 1021] {
+                    let freq = (out / RATE / speed * around as f64).round().max(1.0) / around as f64;
+                    if freq > 15000.0 / RATE {
+                        continue;
+                    }
+                    let sound: Vec<f32> = (0..around).map(|n| sine(freq)(n as f64) as f32).collect();
+                    let out_sound = from_memory(&players, &Recording::new(&sound, 0, around, 8.0), speed, 9000);
+                    let (level, rest) = tone_and_rest(&out_sound[800..], |k| freq * steps(speed) * k as f64);
+                    // Against the tone itself: also a copy that is late would show.
+                    let off = |k: usize| out_sound[k] as f64 - sine(freq * steps(speed))(k as f64);
+                    let late = 10.0 * ((800..9000).map(|k| off(k).powi(2)).sum::<f64>() / 4100.0).log10();
+                    println!("Player {quality:?} speed {speed} {out} Hz, loop of {around}: level {level:.3} dB, rest {rest:.1} dB, from the tone itself {late:.1} dB");
+                    // At a whole speed the output stays at one place between the samples of a copy, until the seam of such a loop brings it to another one. The shortest filter
+                    // tells the two apart by more than the mean of all places, which is what `below` holds for.
+                    let below = if around != 4800 && quality == Quality::Quick { below + 4.0 } else { below };
+                    if level.abs() > loss[n / 3] || rest > below || late > if quality == Quality::Quick { -26.0 } else { below + 25.0 } {
+                        wrong.push(format!("{quality:?} {speed} {out} {around}: {level} {rest} {late}"));
+                    }
                 }
             }
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Noise in loops of any length, against the same loops written out. They part by the error of reading between samples only, and what parts them must be where hardly
+/// anything is heard: the louder limit is for all of it, the other for what of it lies below 16 kHz of output at 48 kHz.
+#[test]
+fn a_loop_of_any_length_is_as_clean() {
+    for (n, (quality, ..)) in ALL.into_iter().enumerate() {
+        let players = Player::<1>::new(quality, 1.0);
+        let (mut most, mut most_low) = (f64::MIN, f64::MIN);
+        for round in 0..24 {
+            let mut r = Random(6000 + round as u64);
+            let start = r.below(500);
+            let around = 129 + 2 * r.below([200, 3000][round % 2]);
+            let sound: Vec<f32> = (0..start + around).map(|_| r.unit()).collect();
+            let long: Vec<f32> = (0..70000).map(|n| if n < start { sound[n] } else { sound[start + (n - start) % around] }).collect();
+            let speed = 1.0 + 7.0 * r.unit().abs() as f64;
+            let [a, b] = [Recording::new(&sound, start, start + around, 8.0), Recording::new(&long, 0, 0, 8.0)]
+                .map(|recording| from_memory(&players, &recording, speed, 8000));
+            let part: Vec<f64> = a.iter().zip(&b).map(|(a, b)| (a - b) as f64).collect();
+            let all = ratio(part.iter().copied(), b.iter().map(|b| *b as f64));
+            // A low-pass of 63 weights, half at 18 kHz.
+            let low = |x: &[f64]| -> Vec<f64> {
+                let w = |k: usize| {
+                    let t = k as f64 - 31.0;
+                    let s = if t == 0.0 { 0.75 } else { (0.75 * PI * t).sin() / (PI * t) };
+                    s * (0.42 + 0.5 * (PI * t / 32.0).cos() + 0.08 * (2.0 * PI * t / 32.0).cos())
+                };
+                x.windows(63).map(|x| x.iter().enumerate().map(|(k, x)| x * w(k)).sum()).collect()
+            };
+            let below = ratio(low(&part).into_iter(), low(&b.iter().map(|b| *b as f64).collect::<Vec<_>>()).into_iter());
+            println!("{quality:?} loop of {around} at {speed:.3}: from the loop written out {all:.1} dB, below 16 kHz {below:.1} dB");
+            (most, most_low) = (most.max(all), most_low.max(below));
+        }
+        println!("{quality:?}: {most:.1} dB, below 16 kHz {most_low:.1} dB");
+        assert!(most < [-20.0, -28.0, -42.0][n] && most_low < [-39.0, -56.0, -66.0][n], "{quality:?}: {most} {most_low}");
+    }
+}
+
+/// The copies take less than the sound again, whatever the length of the loop.
+#[test]
+fn the_memory_of_a_recording_does_not_jump() {
+    let sound = vec![0.25f32; 80003];
+    for around in [1, 127, 128, 1000, 1001, 30001, 76928, 76931, 80003] {
+        let samples = Recording::new(&sound, 80003 - around, 80003, 8.0).samples();
+        println!("{around}: {samples}");
+        assert!(samples < 2 * (80003 + 1024 + 1416) + 1024, "a loop of {around} takes {samples} samples");
+    }
+}
+
+/// The place that a player tells: it goes on by the speed, and `sample_at` finds the sample in the loop.
+#[test]
+fn a_place_is_a_sample_of_the_sound() {
+    let sound = vec![0.5f32; 5000];
+    let recording = Recording::new(&sound, 1000, 4001, 4.0);
+    let mut player = Player::<2>::new(Quality::Quick, 1.5);
+    player.move_to(1, 3.25, 0);
+    player.go_to(1, 7);
+    for n in 1..100 {
+        player.process(&[&recording; 2], &mut [[0.0; 2]; 100]);
+        for (v, at) in [(0, 150.0 * n as f64), (1, 7.0 + 325.0 * n as f64)] {
+            let want = if at < 4001.0 { at } else { 1000.0 + (at - 1000.0) % 3001.0 };
+            assert_eq!(recording.sample_at(player.place(v)), want, "voice {v} after {n} blocks");
+        }
+    }
+    assert_eq!((player.speed(0), player.speed(1)), (1.5, 3.25));
+    assert_eq!(Recording::new(&sound, 0, 0, 1.0).sample_at(9 << 31), 4.5);
 }
 
 /// The speed glides from 1 to 4.7 and back over two changes of the copy: against the tone, against the kernel, and for a tone that is too high.
