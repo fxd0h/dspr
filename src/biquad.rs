@@ -121,3 +121,15 @@ where
         self.past = [[0.0; N]; 4];
     }
 }
+
+impl<const N: usize> Biquad<N> {
+    /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another sound.
+    /// Its settings stay. No memory is asked for, so it may be called from the thread of the sound.
+    /// If the voice was loud its output falls away at once, which is heard as a click: fade it out first.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn reset_voice(&mut self, voice: usize) {
+        self.past.iter_mut().for_each(|past| past[voice] = 0.0);
+    }
+}

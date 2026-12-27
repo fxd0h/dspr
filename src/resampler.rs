@@ -677,7 +677,8 @@ fn followed<const V: usize, const MOVING: bool>(tables: &Tables, still: Eight, x
 #[inline(always)]
 pub(crate) fn follow<const V: usize, const MOVING: bool>(family: &Family, span: &Span, x: [&[f32]; V], stride: &mut Stride, out: &mut [f32]) {
     let tables = family.tables(span);
-    let still = Eight::splat(span.part(stride.pace()));
+    // The first speed of a move may lie outside of the span: only the next one counts.
+    let still = Eight::splat(if MOVING { 0.0 } else { span.part(stride.pace()) });
     for frame in out.as_chunks_mut::<V>().0 {
         *frame = followed::<V, MOVING>(&tables, still, &x, stride);
     }
@@ -875,5 +876,24 @@ where
 
     fn plain(self) {
         self.0.process_loops_plain(self.1, self.2, self.3);
+    }
+}
+
+impl<const N: usize> Resampler<N>
+where
+    Voices: Width<N>,
+{
+    /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another sound.
+    /// The voice forgets the samples it has taken, and its place: the next output lies exactly on the next sample that is given, never between two. A voice
+    /// cannot begin between two samples. Set `at` of the voice to where the new sound begins, such as 0, and its speed with `move_to` if it differs.
+    /// Its settings stay, and a move of them ends at its target. No memory is asked for, so it may be called from the thread of the sound.
+    /// If the voice was loud its output falls away at once, which is heard as a click: fade it out first.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn reset_voice(&mut self, voice: usize) {
+        let walk = &mut self.walk[voice];
+        (walk.place, walk.speed, walk.left) = (Self::start(self.taps), walk.target, 0);
+        self.past[voice * self.taps..][..self.taps].fill(0.0);
     }
 }

@@ -237,6 +237,7 @@ where
                     } else {
                         read(row, n, eight(from), 0.0)
                     };
+                    #[allow(clippy::needless_range_loop)] // one index into several arrays, as in the formula
                     for i in 0..8 {
                         bus[i] = fused(self.set.from[9 * ear + 1 + i][v], u, bus[i]);
                         if moves {
@@ -542,5 +543,20 @@ impl Work for Filter<'_> {
 
     fn plain(self) {
         self.0.add_plain(self.1, self.2);
+    }
+}
+
+impl<const N: usize> Ears<N> {
+    /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another sound.
+    /// Its settings stay, and a move of them ends at its target. No memory is asked for, so it may be called from the thread of the sound.
+    /// If the voice was loud its output falls away at once, which is heard as a click: fade it out first.
+    /// What the voice has already sent into the filters, which all voices share, cannot be taken out for one voice: it is over after the length of the
+    /// filters, 48 samples.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn reset_voice(&mut self, voice: usize) {
+        self.lines.clear_voice(voice);
+        self.set.finish_voice(voice);
     }
 }

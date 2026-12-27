@@ -29,7 +29,7 @@ in every block size, for a voice alone or beside others. So a test can compare s
 | [`Player`](https://docs.rs/dspr/latest/dspr/struct.Player.html), [`Recording`](https://docs.rs/dspr/latest/dspr/struct.Recording.html) | the same for sounds that lie in memory, with halved copies, so that fast voices cost little more than slow ones |
 | [`samples`](https://docs.rs/dspr/latest/dspr/samples/index.html) | from and to whole numbers of 16 and 24 bits |
 | [`space`](https://docs.rs/dspr/latest/dspr/space/index.html) | volume over distance, Doppler effect, and the direction of a sound for a listener who turns |
-| [`Ears`](https://docs.rs/dspr/latest/dspr/struct.Ears.html), [`Head`](https://docs.rs/dspr/latest/dspr/struct.Head.html) | voices around a listener with headphones: with height, front and back, or left and right only |
+| [`Ears`](https://docs.rs/dspr/latest/dspr/struct.Ears.html), [`Head`](https://docs.rs/dspr/latest/dspr/struct.Head.html) | voices around a listener with headphones: with height, front and back, or left and right only; [`EarFilters`](https://docs.rs/dspr/latest/dspr/struct.EarFilters.html) for more than 16 voices |
 | [`Reverb`](https://docs.rs/dspr/latest/dspr/struct.Reverb.html), [`AllPass`](https://docs.rs/dspr/latest/dspr/struct.AllPass.html) | a room for each voice, and the all-pass with a delay that such rooms are made of |
 | [`Delay`](https://docs.rs/dspr/latest/dspr/struct.Delay.html) | delay that may lie between two samples and may move, for vibrato and chorus |
 | [`Comb`](https://docs.rs/dspr/latest/dspr/struct.Comb.html) | feedback comb with any delay, also between two samples |
@@ -153,6 +153,32 @@ cargo run --release --example equalize_wav in.wav out.wav
 ```
 
 [examples/how_many_voices.rs](https://github.com/fxd0h/dspr/blob/main/examples/how_many_voices.rs) tells how many voices one core of your machine carries.
+
+## One voice made new
+
+When a voice gets another sound, `reset_voice` makes that one voice as new and leaves the others as they are, bit for bit:
+
+```rust
+use dspr::{Effect, Quality, Resampler, Comb};
+
+let mut speeds = Resampler::<4>::new(Quality::Good, 1.0);
+let mut echo = Comb::<4>::new(4800, 100.0, 0.5);
+let (sound, mut block) = ([0.25f32; 1000], [[0.0f32; 4]; 256]);
+speeds.process(&[&sound; 4], &mut block);
+echo.process(&mut block);
+speeds.reset_voice(2);                          // the third voice forgets what it has heard; its place begins anew
+echo.reset_voice(2);
+```
+
+Every type with several voices has it, and in C `dspr_reset_voice` and its kind. It asks for no memory, so the thread of the sound may call it.
+
+- The settings stay, and a move of them ends at its target.
+- The voice's output falls to what a new voice gives. If it was loud this is heard as a click: fade it to silence first.
+- A voice of a `Resampler` begins exactly on a sample, never between two. Set its place in the sound yourself.
+- `Head` and `Ears` pass all voices together through filters. What a voice has already sent there cannot be taken out: it dies away within a few
+  milliseconds.
+- A linked `Compressor` or `Limiter` keeps its gain, which belongs to all voices; the limiter drops the voice's waiting sound.
+- A `Limiter` that is not linked leaves a voice as one that has heard only silence, which is a new one to within the rounding of its running mean.
 
 ## Blocks of 256 samples on ARM64
 
@@ -304,13 +330,15 @@ Measure on your own machine with `cargo bench --bench times`.
   in the documentation of [`Quality`](https://docs.rs/dspr/latest/dspr/enum.Quality.html).
 - `Ears` uses the measured heads of two dummies. No head fits everybody, and with headphones front, back and height are what listeners mistake most. How
   well it works has been compared with the measurements, not with listeners. `Head` is a ball: it knows left and right only.
+- A voice of `Head` or `Ears` that moves costs more than one that stands, and one whose delay changes by more than 1/128 of a sample from one output
+  to the next costs more again.
 - `samples` rounds to the nearest number and adds no dither. The matrix in C has 1, 2, 4, 6 or 8 outputs.
 - The size of a `Reverb` belongs to all its voices and cannot change while it runs.
 
 ## Checks
 
 `./check.sh` runs the word and format checks, clippy, all tests and the examples. `./check.sh --faults` also puts faults into a copy and expects the tests
-to find each of them. GitHub runs the tests on macOS, Linux and Windows.
+to find each of them. GitHub runs the tests on macOS, Linux and Windows, and the planted faults on Linux ARM64 in parts side by side.
 
 ## Where it comes from
 

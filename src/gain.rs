@@ -230,3 +230,25 @@ where
         }
     }
 }
+
+impl<const N: usize> Gain<N> {
+    /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another sound.
+    /// A gain keeps no sound: this ends its move at the target, as [`reset`](crate::Effect::reset) does for all voices.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn reset_voice(&mut self, voice: usize) {
+        self.set.finish_voice(voice);
+    }
+}
+
+impl<const N: usize, const M: usize> Matrix<N, M> {
+    /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another sound.
+    /// A matrix keeps no sound: this ends the move of the voice's gains at their targets.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn reset_voice(&mut self, voice: usize) {
+        self.set.finish_voice(voice); // every output of this voice
+    }
+}

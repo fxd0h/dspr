@@ -3,7 +3,13 @@
 
 """Shows that the tests can fail: puts one fault at a time into a copy of the library and expects the named tests to fail.
 The sources are not changed; the copy lies in the target folder. Names of files after the
-command limit it to faults in these. A test that no fault makes fail is reported too."""
+command limit it to faults in these. A test that no fault makes fail is reported too.
+
+The work can be shared by several runs side by side. --part I/N does the I-th of N parts of the faults and
+--seen FILE writes down what it saw. --together FILE... reads these notes, and fails unless all parts are there,
+all faults were run and found, and every test was made to fail by one of them."""
+import argparse
+import json
 import os
 import pathlib
 import platform
@@ -73,6 +79,9 @@ FAULTS = [
     ("kernel.rs", "max(1) - 1) << shift) as u32", "max(1) - 1) << (shift - 1)) as u32", ["nothing_jumps_where_the_copy_changes"]),
     ("kernel.rs", ".min(1 << 30) as usize + 1", ".min(1 << 30) as usize + 2", ["resampler", "player"]),
     ("kernel.rs", "weights.map(|w| 0.5 * w / sum)", "weights.map(|w| 0.49 * w / sum)", ["a_recording_has_its_whole_band_at_every_speed", "nothing_jumps_where_the_copy_changes"]),
+    ("player.rs", "(walk.place, walk.speed, walk.left) = (0, walk.target, 0);", "self.walk.iter_mut().for_each(|walk| (walk.place, walk.speed, walk.left) = (0, walk.target, 0));", ["restart_player"]),
+    ("player.rs", "(walk.place, walk.speed, walk.left) = (0, walk.target, 0);", "walk.place = 0;", ["restart_player"]),
+    ("c_api.rs", "            Player::reset_voice(self, voice);\n", "", ["c_makes_one_voice_new"]),
     ("player.rs", "let m = 2 * (n as i64 - GUARD as i64);", "let m = 2 * (n as i64 - GUARD as i64) + 1;", ["a_recording_has_its_whole_band_at_every_speed", "nothing_jumps_where_the_copy_changes"]),
     ("player.rs", "const CALM: usize = 1408;", "const CALM: usize = 600;", ["a_loop_in_a_recording_is_that_loop_written_out"]),
     ("player.rs", "- CHANGE) << 4) as u32", "- CHANGE) << 3) as u32", ["nothing_jumps_where_the_copy_changes"]),
@@ -113,6 +122,28 @@ FAULTS = [
     ("c_api.rs", "            _ => return core::ptr::null_mut(),\n        };", "            _ => Box::new(Of::<_, 1>($effect::<1>::new($($arg),*))),\n        };", ["wrong_calls_do_nothing"]),
     ("c_api.rs", "voice < N && self.0.take", "self.0.take", ["c_gives_the_bits_of_rust"]),
     ("effect.rs", "let mut part = [[0.0; N]; PART];", "let mut part = vec![[0.0; N]; PART];", ["processing_does_not_allocate"]),
+    ("biquad.rs", "self.past.iter_mut().for_each(|past| past[voice] = 0.0);", "self.past = [[0.0; N]; 4];", ["restart_biquad"]),
+    ("svf.rs", "self.set.finish_voice(voice);", "self.set.finish();", ["restart_svf"]),
+    ("one_pole.rs", "self.last[voice] = 0.0;", "self.last = [0.0; N];", ["restart_one_pole"]),
+    ("envelope.rs", "self.level[voice] = 0.0;", "", ["restart_envelope"]),
+    ("comb.rs", "self.rings[voice * self.length..][..self.length].fill(0.0);", "self.rings.fill(0.0);", ["restart_comb"]),
+    ("all_pass.rs", "self.rings[voice * self.length..][..self.length].fill(0.0);", "self.rings[voice..][..self.length].fill(0.0);", ["restart_all_pass"]),
+    ("delay.rs", "self.rings[voice * length..][..length].fill(0.0);", "self.rings[voice..][..length].fill(0.0);", ["restart_delay"]),
+    ("gain.rs", "self.set.finish_voice(voice);", "", ["restart_gain"]),
+    ("gain.rs", "self.set.finish_voice(voice); // every output of this voice", "self.set.finish();", ["restart_matrix"]),
+    ("compressor.rs", "self.level[voice] = 0.0;", "self.level = [0.0; N];", ["restart_compressor"]),
+    ("compressor.rs", "if !self.linked {", "if true {", ["restart_linked"]),
+    ("limiter.rs", "self.needs.iter_mut().for_each(|frame| frame[voice] = 1.0);", "", ["restart_limiter"]),
+    ("limiter.rs", "if !self.linked {", "if true {", ["restart_linked"]),
+    ("reverb.rs", ".step_by(wide).for_each", ".step_by(1).for_each", ["restart_reverb"]),
+    ("reverb.rs", "self.low.iter_mut().for_each(|low| low[voice] = 0.0);", "", ["restart_reverb"]),
+    ("resampler.rs", "self.past[voice * self.taps..][..self.taps].fill(0.0);", "", ["restart_resampler"]),
+    ("head.rs", "self.lines.clear_voice(voice);", "self.lines.clear();", ["restart_head"]),
+    ("ears.rs", "self.lines.clear_voice(voice);", "self.lines.clear();", ["restart_ears"]),
+    ("delay_line.rs", "self.rows[voice * self.length..][..self.length].fill(0.0);", "", ["restart_head", "restart_ears"]),
+    ("c_api.rs", "self.0.restart(voice);", "", ["c_makes_one_voice_new"]),
+    ("c_api.rs", "[space::Fall::Inverse, space::Fall::Linear,", "[space::Fall::Linear, space::Fall::Inverse,", ["c_converts_and_places_as_rust_does"]),
+    ("compressor.rs", 'assert!(voice < N, "there is no such voice");', "", ["restart_of_a_voice_that_is_not_there"]),
 ]
 # The module `block` and its tests exist on ARM64 only. A path from `..` on is a fault in the tests' own model.
 BLOCK_FAULTS = [
@@ -147,6 +178,27 @@ if ARM:
     FAULTS += [("block/" + file, old, new, expected) for file, old, new, expected in BLOCK_FAULTS]
 FAULTS = [fault for fault in FAULTS if fault]
 
+options = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+options.add_argument("files", nargs="*", help="only the faults in these files of src")
+options.add_argument("--part", default="1/1", help="I/N: the I-th of N parts")
+options.add_argument("--seen", help="write what was run and seen to this file")
+options.add_argument("--together", nargs="+", metavar="FILE", help="judge the notes of all parts")
+options = options.parse_args()
+part, parts = (int(x) for x in options.part.split("/"))
+if not 1 <= part <= parts:
+    sys.exit(f"there is no part {options.part}")
+
+if options.together:
+    notes = [json.loads(pathlib.Path(name).read_text(encoding="utf-8")) for name in options.together]
+    wanted = list(range(1, notes[0]["of"] + 1))
+    if sorted(note["part"] for note in notes) != wanted or any(note["of"] != len(wanted) for note in notes):
+        sys.exit(f"parts {sorted(note['part'] for note in notes)} are here, wanted {wanted}")
+    run_count = sum(note["run"] for note in notes)
+    missed = sum(note["missed"] for note in notes)
+    never = sorted({test for note in notes for test in note["tests"]} - {test for note in notes for test in note["seen"]})
+    print(f"{run_count} of {len(FAULTS)} faults run, {missed} not seen; tests that no fault made fail: {', '.join(never) or 'none'}")
+    sys.exit(bool(missed or never or run_count != len(FAULTS)))
+
 
 def run():
     env = dict(os.environ, CARGO_TARGET_DIR=str(TARGET / "faults" / "target"))
@@ -154,19 +206,19 @@ def run():
     text = r.stdout + r.stderr
     if "could not compile" in text or "test result" not in text:
         sys.exit("does not build:\n" + text[-3000:])
-    return dict(re.findall(r"^test (?:\w+::)*(\w+) \.\.\. (ok|FAILED)", text, re.M))
+    return dict(re.findall(r"^test (?:\w+::)*(\w+)(?: - should panic)? \.\.\. (ok|FAILED)", text, re.M))
 
 
 # copyfile gives the copies a new date. With the old one cargo would keep the last fault of an earlier run in its build.
-for part in ("src", "tests", "examples", "benches", "docs"):
-    shutil.copytree(HERE / part, COPY / part, dirs_exist_ok=True, copy_function=shutil.copyfile)
+for folder in ("src", "tests", "examples", "benches", "docs"):
+    shutil.copytree(HERE / folder, COPY / folder, dirs_exist_ok=True, copy_function=shutil.copyfile)
 for name in ("Cargo.toml", "Cargo.lock", "README.md"):
     shutil.copyfile(HERE / name, COPY / name)
 clean = run()
 if set(clean.values()) != {"ok"}:
     sys.exit(f"a test fails without a fault: {clean}")
 seen, missed = set(), 0
-chosen = [fault for fault in FAULTS if not sys.argv[1:] or fault[0] in sys.argv[1:]]
+chosen = [fault for fault in FAULTS if not options.files or fault[0] in options.files][part - 1 :: parts]
 for file, old, new, expected in chosen:
     text = (HERE / "src" / file).read_text(encoding="utf-8")
     if old not in text:
@@ -180,6 +232,10 @@ for file, old, new, expected in chosen:
     missed += len(not_seen)
     seen |= failed
     print(f"{'NOT SEEN by ' + ', '.join(sorted(not_seen)) if not_seen else 'found'}: {file}: {old.strip()[:70]} ({len(failed)} tests failed)", flush=True)
-never = [] if sys.argv[1:] else sorted(set(clean) - seen)
-print(f"{len(chosen)} faults; tests that no fault made fail: {', '.join(never) or 'none'}")
+if options.seen:
+    note = {"part": part, "of": parts, "run": len(chosen), "missed": missed, "seen": sorted(seen), "tests": sorted(clean)}
+    pathlib.Path(options.seen).write_text(json.dumps(note), encoding="utf-8")
+# Only a run of all faults can say that no fault makes a test fail.
+never = [] if options.files or parts > 1 else sorted(set(clean) - seen)
+print(f"{len(chosen)} faults; tests that no fault made fail: {', '.join(never) or ('not judged here' if options.files or parts > 1 else 'none')}")
 sys.exit(bool(missed or never))

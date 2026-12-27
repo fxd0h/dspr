@@ -39,11 +39,14 @@ impl<const N: usize, const K: usize> Ramp<N, K> {
         self.left[voice] = samples;
     }
 
+    /// Goes to the end of the move of one voice.
+    pub fn finish_voice(&mut self, voice: usize) {
+        self.go(voice, core::array::from_fn(|k| self.target[k][voice]), 0);
+    }
+
     /// Goes to the end of all moves.
     pub fn finish(&mut self) {
-        for voice in 0..N {
-            self.go(voice, self.target.map(|k| k[voice]), 0);
-        }
+        (0..N).for_each(|voice| self.finish_voice(voice));
     }
 
     /// For the fast forms. Gives how many of the next `length` samples can go in one loop, which adds `step` to `now` before each sample, or
@@ -118,13 +121,14 @@ impl<const N: usize, const K: usize> Glide<N, K> {
         (self.done[voice], self.left[voice]) = (0, samples);
     }
 
-    fn end(&mut self, voice: usize) {
+    /// Goes to the end of the move of one voice.
+    pub fn finish_voice(&mut self, voice: usize) {
         self.go(voice, core::array::from_fn(|k| self.target[k][voice]), 0);
     }
 
     /// Goes to the end of all moves.
     pub fn finish(&mut self) {
-        (0..N).for_each(|voice| self.end(voice));
+        (0..N).for_each(|voice| self.finish_voice(voice));
     }
 
     pub fn moves(&self, voice: usize) -> bool {
@@ -137,7 +141,7 @@ impl<const N: usize, const K: usize> Glide<N, K> {
         let (mut count, mut moving) = (length, false);
         for voice in 0..N {
             if self.left[voice] == 1 {
-                self.end(voice);
+                self.finish_voice(voice);
             } else if self.left[voice] > 1 {
                 moving = true;
                 count = count.min(self.left[voice] as usize - 1);

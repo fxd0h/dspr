@@ -164,3 +164,15 @@ where
         self.at = 0;
     }
 }
+
+impl<const N: usize> AllPass<N> {
+    /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another sound.
+    /// Its settings stay. No memory is asked for, so it may be called from the thread of the sound.
+    /// Its echoes end at once. If the voice was loud its output falls away at once, which is heard as a click: fade it out first.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn reset_voice(&mut self, voice: usize) {
+        self.rings[voice * self.length..][..self.length].fill(0.0);
+    }
+}

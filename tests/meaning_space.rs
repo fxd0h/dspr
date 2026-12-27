@@ -368,8 +368,9 @@ fn head_moves_without_clicks() {
         (0..2).map(|ear| sum[1000..].windows(3).map(|y| (y[2][ear] - 2.0 * y[1][ear] + y[0][ear]).abs()).fold(0.0, f32::max)).fold(0.0, f32::max)
     };
     // The tone itself bends by (2 pi 200 / 48000)^2 = 0.0007.
-    println!("largest bend: at once {}, moving {}", bend(0), bend(480));
-    assert!(bend(480) < 1.5e-3 && bend(0) > 2e-3);
+    // A move of 960 samples is cut short by the next one after 480: it must go on from where it is.
+    println!("largest bend: at once {}, moving {}, cut short {}", bend(0), bend(480), bend(960));
+    assert!(bend(480) < 1.5e-3 && bend(960) < 1.5e-3 && bend(0) > 2e-3);
     let mut head = Head::<2>::new(f64::NAN, f64::INFINITY);
     for side in [f64::NAN, f64::INFINITY, -1e300] {
         head.move_to(0, side, 1.0, 5);
@@ -503,8 +504,9 @@ fn ears_move_without_clicks() {
         (0..2).map(|ear| sum[1000..].windows(3).map(|y| (y[2][ear] - 2.0 * y[1][ear] + y[0][ear]).abs()).fold(0.0, f32::max)).fold(0.0, f32::max)
     };
     // The tone itself bends by 0.0007 times its level.
-    println!("largest bend: at once {}, moving {}", bend(0), bend(240));
-    assert!(bend(240) < 1.4e-3 && bend(0) > 2.0 * bend(240));
+    // A move of 480 samples is cut short by the next one after 240: it must go on from where it is.
+    println!("largest bend: at once {}, moving {}, cut short {}", bend(0), bend(240), bend(480));
+    assert!(bend(240) < 1.4e-3 && bend(480) < 1.4e-3 && bend(0) > 2.0 * bend(240));
     // Any directions and settings: only sound comes out.
     let bad = [f64::NAN, f64::INFINITY, -1e300, 0.0, 1e-300, 1.0];
     let mut ears = Ears::<2>::new(f64::NAN, Model::Ku100);

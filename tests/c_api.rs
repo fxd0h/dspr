@@ -379,3 +379,47 @@ fn wrong_calls_do_nothing() {
         dspr_curve_free(null_mut());
     }
 }
+
+#[test]
+fn c_makes_one_voice_new() {
+    unsafe {
+        let settings = design::low_pass(48000.0, 300.0, 2.0);
+        let (handle, mut rust) = (dspr_biquad_new(4, settings), Biquad::<4>::new(settings));
+        let mut c: [[f32; 4]; 64] = core::array::from_fn(|n| [(n % 7) as f32; 4]);
+        let mut r = c;
+        dspr_process(handle, c.as_mut_ptr().cast(), 64);
+        rust.process(&mut r);
+        assert!(dspr_reset_voice(handle, 1) && !dspr_reset_voice(handle, 4) && !dspr_reset_voice(null_mut(), 0));
+        rust.reset_voice(1);
+        dspr_process(handle, c.as_mut_ptr().cast(), 64);
+        rust.process(&mut r);
+        assert_eq!(c, r);
+        dspr_free(handle);
+
+        let mixer = dspr_mixer_new(2, 1.0, 1.0);
+        let matrix = dspr_matrix_new(2, 2, [1.0f32; 2].as_ptr());
+        let head = dspr_head_new(2, 48000.0, 0.09);
+        let ears = dspr_ears_new(2, 48000.0, 0);
+        let resampler = dspr_resampler_new(2, 3, 1.0);
+        assert!(dspr_mixer_reset_voice(mixer, 1) && !dspr_mixer_reset_voice(mixer, 2) && !dspr_mixer_reset_voice(null_mut(), 0));
+        assert!(dspr_matrix_reset_voice(matrix, 1) && !dspr_matrix_reset_voice(matrix, 2) && !dspr_matrix_reset_voice(null_mut(), 0));
+        assert!(dspr_head_reset_voice(head, 1) && !dspr_head_reset_voice(head, 2) && !dspr_head_reset_voice(null_mut(), 0));
+        assert!(dspr_ears_reset_voice(ears, 1) && !dspr_ears_reset_voice(ears, 2) && !dspr_ears_reset_voice(null_mut(), 0));
+        assert!(dspr_resampler_reset_voice(resampler, 1) && !dspr_resampler_reset_voice(resampler, 2) && !dspr_resampler_reset_voice(null_mut(), 0));
+        let sound = dspr_sound { samples: [0.5f32, -0.25, 0.125, 0.75].as_ptr(), length: 4, loop_start: 0, loop_end: 4 };
+        let recording = dspr_recording_new(&sound, 2.0);
+        let player = dspr_player_new(2, 2, 0.7);
+        let (mut first, mut second) = ([[0.0f32; 2]; 33], [[0.0f32; 2]; 33]);
+        dspr_player_process(player, [recording.cast_const(); 2].as_ptr(), first.as_mut_ptr().cast(), 33);
+        assert!(dspr_player_reset_voice(player, 1) && !dspr_player_reset_voice(player, 2) && !dspr_player_reset_voice(null_mut(), 0));
+        dspr_player_process(player, [recording.cast_const(); 2].as_ptr(), second.as_mut_ptr().cast(), 33);
+        assert!(first.iter().zip(&second).all(|(a, b)| a[1] == b[1]) && first.iter().zip(&second).any(|(a, b)| a[0] != b[0]));
+        dspr_player_free(player);
+        dspr_recording_free(recording);
+        dspr_mixer_free(mixer);
+        dspr_matrix_free(matrix);
+        dspr_head_free(head);
+        dspr_ears_free(ears);
+        dspr_resampler_free(resampler);
+    }
+}

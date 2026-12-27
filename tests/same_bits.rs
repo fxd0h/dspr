@@ -212,6 +212,14 @@ fn all_pass() {
 #[test]
 fn reverb() {
     check_all::<Reverbs>();
+    // A small room at a low rate has delays of 2 samples, the shortest there are: the form that takes four samples at once must not be used then.
+    let mut fast = Reverb::<1>::new(1000.0, 0.1, 0.0, ReverbSettings::default());
+    let mut plain = fast.clone();
+    let mut heard: [[f32; 1]; 256] = core::array::from_fn(|n| [f32::from(n == 0)]);
+    let mut wanted = heard;
+    fast.process(&mut heard);
+    plain.process_plain(&mut wanted);
+    assert_eq!(heard.map(|x| x[0].to_bits()), wanted.map(|x| x[0].to_bits()));
 }
 #[test]
 fn compressor() {

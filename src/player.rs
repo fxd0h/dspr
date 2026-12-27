@@ -87,7 +87,7 @@ impl Recording {
 
     /// Where a copy has the sample for a place, and how far that is from its end: both in 1 / 2^32 of a sample of the sound.
     #[inline(always)]
-    fn local(&self, place: u64, level: usize) -> (u64, u64) {
+    fn folded(&self, place: u64, level: usize) -> (u64, u64) {
         let (calm, around) = (self.calm << 32, self.copies[level].around << 32);
         let end = calm + around;
         let place = if self.looped && place >= end { calm + (place - calm) % around } else { place };
@@ -230,6 +230,17 @@ where
         self.walk[voice].place = (sample.min(1 << 30) as u64) << 32;
     }
 
+    /// Makes one voice as new and leaves the others as they are, bit for bit: for a voice that gets another recording. It begins at the start of that; for another place
+    /// call [`go_to`](Player::go_to) after this. Its speed stays, and a move of it ends at its target. No memory is asked for, so it may be called from the thread of the
+    /// sound. If the voice was loud this is heard as a click: fade it out first.
+    ///
+    /// # Panics
+    /// If there is no such voice.
+    pub fn reset_voice(&mut self, voice: usize) {
+        let walk = &mut self.walk[voice];
+        (walk.place, walk.speed, walk.left) = (0, walk.target, 0);
+    }
+
     /// Whether nothing more comes from a recording without a loop.
     ///
     /// # Panics
@@ -256,7 +267,7 @@ where
                     continue;
                 }
                 let read = |level: u32, taps: usize| {
-                    let place = recording.local(walk.place, level as usize).0;
+                    let place = recording.folded(walk.place, level as usize).0;
                     (&recording.window(place, level as usize, taps)[..taps], (place >> level) as u32)
                 };
                 let (level, stage, ..) = octave.stage(walk.speed, top);
@@ -301,7 +312,7 @@ fn go<const V: usize>(octave: &Octave, recordings: &[&Recording; V], walk: &mut 
     let levels = if matches!(stage, Stage::Change) { level..=level + 1 } else { level..=level };
     for v in 0..V {
         for level in levels.clone() {
-            let room = recordings[v].local(walk[v].place, level as usize).1 - 1;
+            let room = recordings[v].folded(walk[v].place, level as usize).1 - 1;
             if (now as u64 - 1).saturating_mul(fastest) > room {
                 now = (room / fastest) as usize + 1;
             }
@@ -313,7 +324,7 @@ fn go<const V: usize>(octave: &Octave, recordings: &[&Recording; V], walk: &mut 
     let begin = |level: u32, taps: usize| {
         let mut windows = [&[][..]; V];
         for v in 0..V {
-            windows[v] = recordings[v].window(recordings[v].local(walk[v].place, level as usize).0, level as usize, taps);
+            windows[v] = recordings[v].window(recordings[v].folded(walk[v].place, level as usize).0, level as usize, taps);
         }
         (windows, Stride { place: lead.place & ((1 << (32 + level)) - 1), speed: lead.speed, add: lead.add, shift: level })
     };
