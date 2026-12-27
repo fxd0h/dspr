@@ -1,5 +1,15 @@
 # Changes
 
+## 0.5.0, not released yet
+
+The bits of all results of 0.4.0 stay the same.
+
+- New: `Resampler::following`, whose filter follows the speed of each voice at every sample. `Resampler::new` keeps its one filter: that is faster above the speed 1 and
+  needs less memory.
+- New: `Recording` and `Player`, for sounds in memory with halved copies: a fast voice takes hardly more time than a slow one.
+- New: `Resampler::sharing` and `Player::sharing`, for more of them with the same tables.
+- All of them have a C interface.
+
 ## 0.4.0
 
 The bits of all results of 0.3.0 stay the same.

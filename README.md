@@ -26,6 +26,7 @@ in every block size, for a voice alone or beside others. So a test can compare s
 | [`Gain`](https://docs.rs/dspr/latest/dspr/struct.Gain.html), [`Mixer`](https://docs.rs/dspr/latest/dspr/struct.Mixer.html) | volume of each voice, and the way into a stereo sum, both moving without clicks |
 | [`Matrix`](https://docs.rs/dspr/latest/dspr/struct.Matrix.html) | the same into 1 or any other number of outputs, with a gain for each voice in each |
 | [`Resampler`](https://docs.rs/dspr/latest/dspr/struct.Resampler.html) | plays each voice at its own speed, which may move: other sample rates, other pitches; loops |
+| [`Player`](https://docs.rs/dspr/latest/dspr/struct.Player.html), [`Recording`](https://docs.rs/dspr/latest/dspr/struct.Recording.html) | the same for sounds that lie in memory, with halved copies, so that fast voices cost little more than slow ones |
 | [`samples`](https://docs.rs/dspr/latest/dspr/samples/index.html) | from and to whole numbers of 16 and 24 bits |
 | [`space`](https://docs.rs/dspr/latest/dspr/space/index.html) | volume over distance, Doppler effect, and the direction of a sound for a listener who turns |
 | [`Ears`](https://docs.rs/dspr/latest/dspr/struct.Ears.html), [`Head`](https://docs.rs/dspr/latest/dspr/struct.Head.html) | voices around a listener with headphones: with height, front and back, or left and right only |
@@ -298,7 +299,8 @@ Measure on your own machine with `cargo bench --bench times`.
   `Matrix`, `Resampler`, `Reverb`, `Head` and `Ears` can move to theirs.
 - The compressor and the limiter look at the samples, not at the wave between them, whose peaks can be higher.
 - There is no Fourier transform and no convolution reverb. For the first see the crate [realfft](https://crates.io/crates/realfft).
-- The filter of a `Resampler` is made for one fastest speed. Above it high tones fold back. `Linear` and `Cubic` have no such filter. The largest error of any quality is
+- The filter of `Resampler::new` is made for one fastest speed and is dull at slower ones; that of `Resampler::following` follows the speed, for more time and memory. Above the
+  fastest speed high tones fold back. `Linear` and `Cubic` have no such filter. The largest error of any quality is
   in the documentation of [`Quality`](https://docs.rs/dspr/latest/dspr/enum.Quality.html).
 - `Ears` uses the measured heads of two dummies. No head fits everybody, and with headphones front, back and height are what listeners mistake most. How
   well it works has been compared with the measurements, not with listeners. `Head` is a ball: it knows left and right only.

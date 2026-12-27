@@ -181,6 +181,31 @@ where
             resampler.process_loops(&sounds, &mut at, black_box(&mut block));
         });
     }
+    // The filter that follows the speed, and recordings with copies. The speeds always move, by next to nothing, so that they stay what the name says.
+    for quality in [Quality::Quick, Quality::Good, Quality::Fine] {
+        let (following, player) = (Resampler::<N>::following(quality, 1.0, 8.0), Player::<N>::new(quality, 1.0));
+        let recording = std::rc::Rc::new(Recording::new(&sound, 0, 2048, 8.0));
+        for speed in [0.919, 1.5, 1.95, 3.3, 4.7, 8.0] {
+            for one in [false, true] {
+                let way = if one { ", one pace" } else { "" };
+                let (mut resampler, mut player) = (following.sharing::<N>(speed), player.sharing::<N>(speed));
+                for v in (0..N).filter(|_| !one) {
+                    let own = speed * (1.0 - 0.01 * v as f64);
+                    resampler.move_to(v, own, 0);
+                    resampler.move_to(v, own * 0.99, u32::MAX);
+                    player.move_to(v, own, 0);
+                    player.move_to(v, own * 0.99, u32::MAX);
+                }
+                let (sound, mut at, mut block) = (sound.clone(), [0; N], noise::<N>(1));
+                cases.add(format!("Following, {quality:?}, {speed}{way}"), N, move || {
+                    let sounds = [Looped { sound: black_box(&sound), start: 0, end: 2048 }; N];
+                    resampler.process_loops(&sounds, &mut at, black_box(&mut block));
+                });
+                let (recording, mut block) = (recording.clone(), noise::<N>(1));
+                cases.add(format!("Player, {quality:?}, {speed}{way}"), N, move || player.process(&[black_box(&recording); N], black_box(&mut block)));
+            }
+        }
+    }
     for moving in [false, true] {
         let (mut head, input, mut sum) = (Head::<N>::new(RATE, 0.0875), noise::<N>(1), vec![[0.0f32; 2]; FRAMES]);
         (0..N).for_each(|v| head.move_to(v, 1.0, 1.0, if moving { u32::MAX } else { 0 }));
@@ -432,7 +457,11 @@ fn main() {
         effects::<4>(&mut cases);
         effects::<8>(&mut cases);
         effects::<16>(&mut cases);
-        cases.0.retain(|case| ["samples", "Resampler", "AllPass", "Reverb", "Head", "Ears", "Matrix", "Mixer"].iter().any(|name| case.name.starts_with(name)));
+        cases.0.retain(|case| {
+            ["samples", "Resampler", "Following", "Player", "AllPass", "Reverb", "Head", "Ears", "Matrix", "Mixer"]
+                .iter()
+                .any(|name| case.name.starts_with(name))
+        });
         return cases.run();
     }
     #[cfg(all(feature = "block", target_arch = "aarch64"))]

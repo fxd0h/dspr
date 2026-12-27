@@ -7,6 +7,7 @@ mod common;
 use common::*;
 use dspr::design::{Coefficients, OnePoleCoefficients, SvfCoefficients};
 use dspr::*;
+use std::sync::OnceLock;
 
 /// An effect with any settings: five numbers for each voice.
 trait Case {
@@ -276,6 +277,21 @@ fn mixer() {
 
 const QUALITIES: [Quality; 5] = [Quality::Linear, Quality::Cubic, Quality::Quick, Quality::Good, Quality::Fine];
 
+/// With one filter, or with one that follows the speed to one of several limits.
+fn made<const N: usize>(round: usize, quality: Quality, speed: f64) -> Resampler<N>
+where
+    Voices: Width<N>,
+{
+    // The tables are computed once.
+    static MADE: OnceLock<Vec<Resampler<1>>> = OnceLock::new();
+    let made =
+        MADE.get_or_init(|| QUALITIES.iter().flat_map(|quality| [1.7, 4.7, 8.0].map(|highest| Resampler::<1>::following(*quality, 1.0, highest))).collect());
+    match round / KINDS % 4 {
+        0 => Resampler::new(quality, speed),
+        k => made[3 * quality as usize + k - 1].sharing(speed),
+    }
+}
+
 fn resample<const N: usize>()
 where
     Voices: Width<N>,
@@ -285,9 +301,9 @@ where
         let mut r = Random(700 + round as u64);
         let quality = QUALITIES[r.below(5)];
         let speed = r.unit() as f64 * 3.0;
-        let mut fast = Resampler::<N>::new(quality, speed);
+        let mut fast = made::<N>(round, quality, speed);
         let (mut plain, mut cut) = (fast.clone(), fast.clone());
-        let mut alone: Vec<Resampler<1>> = (0..N).map(|_| Resampler::<1>::new(quality, speed)).collect();
+        let mut alone: Vec<Resampler<1>> = (0..N).map(|_| fast.sharing::<1>(speed)).collect();
         for part in 0..4 {
             if part == 3 {
                 for resampler in [&mut fast, &mut plain, &mut cut] {
@@ -362,7 +378,7 @@ where
 {
     for round in 0..200 {
         let mut r = Random(1100 + round as u64);
-        let mut fast = Resampler::<N>::new(QUALITIES[r.below(5)], r.unit().abs() as f64 * 3.0);
+        let mut fast = made::<N>(round, QUALITIES[r.below(5)], r.unit().abs() as f64 * 3.0);
         let (mut plain, mut cut, mut written) = (fast.clone(), fast.clone(), fast.clone());
         let sounds: Vec<Vec<f32>> = (0..N).map(|_| (0..r.below(400)).map(|_| r.value(round % KINDS)).collect()).collect();
         let mut looped: [Looped; N] = std::array::from_fn(|v| {
@@ -415,6 +431,117 @@ where
             assert_same("looped and written out", &a, &c);
         }
     }
+}
+
+/// Recordings with loops of all lengths, in all ways: fast, line by line, cut, beside others and alone; up to the speed 1 also against a resampler.
+fn recordings<const N: usize>()
+where
+    Voices: Width<N>,
+{
+    let made = [Quality::Quick, Quality::Good, Quality::Fine].map(|quality| (quality, Player::<1>::new(quality, 1.0)));
+    for round in 0..160 {
+        let mut r = Random(2100 + round as u64);
+        let (quality, first) = &made[r.below(3)];
+        let mut fast = first.sharing::<N>(r.unit().abs() as f64 * 9.0);
+        let slow = round % 4 == 0;
+        let sounds: Vec<Vec<f32>> = (0..N).map(|_| (0..r.below(900)).map(|_| r.value(round % KINDS)).collect()).collect();
+        let ends: Vec<(usize, usize)> = (0..N)
+            .map(|_| {
+                let most = [5, 60, 900][r.below(3)];
+                (r.below(500), r.below(2) * r.below(most))
+            })
+            .collect();
+        // One number of copies for all, or each its own.
+        let highest = [1.0, 2.5, 4.7, 8.0];
+        let limit = r.below(5);
+        let made: Vec<Recording> =
+            (0..N).map(|v| Recording::new(&sounds[v], ends[v].0, ends[v].1, highest[if limit < 4 { limit } else { r.below(4) }])).collect();
+        let made: [&Recording; N] = std::array::from_fn(|v| &made[v]);
+        let (mut plain, mut cut) = (fast.clone(), fast.clone());
+        let mut alone: Vec<Player<1>> = (0..N).map(|_| fast.sharing::<1>(1.0)).collect();
+        let mut resampler = Resampler::<N>::new(*quality, 1.0);
+        let mut ats = [0; N];
+        for part in 0..4 {
+            let together = r.below(3) == 0;
+            let most = if slow { 1.0 } else { [1.0, 2.1, 9.0, 250.0][r.below(4)] };
+            let common = (r.unit().abs() as f64 * most, samples(r.unit()) * r.below(2) as u32, r.below(1200));
+            for (v, alone) in alone.iter_mut().enumerate() {
+                let own = (r.unit().abs() as f64 * most, samples(r.unit()) * r.below(2) as u32, r.below(1200));
+                let (speed, time, to) = if together { common } else { own };
+                let again = !slow && (together || r.below(5) == 0);
+                for player in [&mut fast, &mut plain, &mut cut] {
+                    if together || part == 0 {
+                        player.move_to(v, 1.0, 0);
+                    }
+                    player.move_to(v, speed, time);
+                    if again {
+                        player.go_to(v, to);
+                    }
+                }
+                if together || part == 0 {
+                    alone.move_to(0, 1.0, 0);
+                    resampler.move_to(v, 1.0, 0);
+                }
+                alone.move_to(0, speed, time);
+                resampler.move_to(v, speed, time);
+                if again {
+                    alone.go_to(0, to);
+                }
+            }
+            let outputs = r.below(700);
+            let (mut a, mut b, mut c) = (vec![[0.0; N]; outputs], vec![[0.0; N]; outputs], vec![[0.0; N]; outputs]);
+            fast.process(&made, &mut a);
+            plain.process_plain(&made, &mut b);
+            assert_same("recordings, fast and plain", &a, &b);
+            let mut at = 0;
+            while at < outputs {
+                let end = outputs.min(at + r.below(90));
+                cut.process(&made, &mut c[at..end]);
+                at = end;
+            }
+            assert_same("recordings, whole and cut", &a, &c);
+            for (v, alone) in alone.iter_mut().enumerate() {
+                let mut b = vec![[0.0]; outputs];
+                alone.process(&[made[v]], &mut b);
+                let a: Vec<[f32; 1]> = a.iter().map(|frame| [frame[v]]).collect();
+                assert_same("recordings, beside others and alone", &a, &b);
+            }
+            if slow {
+                let looped = std::array::from_fn(|v| Looped { sound: &sounds[v], start: ends[v].0, end: ends[v].1 });
+                resampler.process_loops(&looped, &mut ats, &mut c);
+                assert_same("a recording and a resampler", &a, &c);
+            }
+        }
+    }
+}
+
+/// A loop in a recording against a long recording with the loop written out: no copy may know where the loop begins or ends.
+#[test]
+fn a_loop_in_a_recording_is_that_loop_written_out() {
+    let players = [Quality::Quick, Quality::Good, Quality::Fine].map(|quality| Player::<1>::new(quality, 1.0));
+    for round in 0..60 {
+        let mut r = Random(3300 + round as u64);
+        let length = 1 + r.below([20, 300, 3000][round % 3]);
+        let sound: Vec<f32> = (0..length).map(|_| r.unit()).collect();
+        let start = r.below(length);
+        let end = start + 1 + r.below(length - start);
+        let speed = r.unit().abs() as f64 * 8.0;
+        let long: Vec<f32> = (0..40000).map(|n| if n < end { sound[n] } else { sound[start + (n - start) % (end - start)] }).collect();
+        let (looped, written) = (Recording::new(&sound, start, end, 8.0), Recording::new(&long, 0, 0, 8.0));
+        let (mut a, mut b) = (vec![[0.0f32]; 4000], vec![[0.0f32]; 4000]);
+        players[round / 3 % 3].sharing::<1>(speed).process(&[&looped], &mut a);
+        players[round / 3 % 3].sharing::<1>(speed).process(&[&written], &mut b);
+        assert_same("a loop and the same written out", &a, &b);
+    }
+}
+
+#[test]
+fn player() {
+    recordings::<1>();
+    recordings::<2>();
+    recordings::<4>();
+    recordings::<8>();
+    recordings::<16>();
 }
 
 #[test]

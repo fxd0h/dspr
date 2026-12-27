@@ -612,6 +612,7 @@ pub struct dspr_sound {
 }
 
 trait Plays {
+    fn sharing(&self, voices: usize, speed: f64) -> *mut dspr_resampler;
     fn move_to(&mut self, voice: usize, speed: f64, samples: u32) -> bool;
     fn needs(&self, voice: usize, outputs: usize) -> usize;
     fn ahead(&self) -> usize;
@@ -623,6 +624,9 @@ impl<const N: usize> Plays for Resampler<N>
 where
     Voices: Width<N>,
 {
+    fn sharing(&self, voices: usize, speed: f64) -> *mut dspr_resampler {
+        boxed!(voices, dyn Plays, dspr_resampler, |M| Resampler::<N>::sharing::<M>(self, speed))
+    }
     fn move_to(&mut self, voice: usize, speed: f64, samples: u32) -> bool {
         if voice < N {
             Resampler::move_to(self, voice, speed, samples);
@@ -665,6 +669,18 @@ pub extern "C" fn dspr_resampler_new(voices: usize, quality: u32, speed: f64) ->
     let Some(quality) = all.get(quality as usize).copied() else { return core::ptr::null_mut() };
     boxed!(voices, dyn Plays, dspr_resampler, |N| Resampler::<N>::new(quality, speed))
 }
+/// See [`Resampler::following`]. `quality` as in [`dspr_resampler_new`].
+#[no_mangle]
+pub extern "C" fn dspr_resampler_new_following(voices: usize, quality: u32, speed: f64, highest: f64) -> *mut dspr_resampler {
+    let all = [Quality::Linear, Quality::Cubic, Quality::Quick, Quality::Good, Quality::Fine];
+    let Some(quality) = all.get(quality as usize).copied() else { return core::ptr::null_mut() };
+    boxed!(voices, dyn Plays, dspr_resampler, |N| Resampler::<N>::following(quality, speed, highest))
+}
+/// See [`Resampler::sharing`]: a new one, for any number of voices, with the tables of this one. Each is freed on its own.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_resampler_sharing(resampler: *const dspr_resampler, voices: usize, speed: f64) -> *mut dspr_resampler {
+    unsafe { resampler.as_ref() }.map_or(core::ptr::null_mut(), |resampler| resampler.0.sharing(voices, speed))
+}
 /// See [`Resampler::move_to`].
 #[no_mangle]
 pub unsafe extern "C" fn dspr_resampler_move_to(resampler: *mut dspr_resampler, voice: usize, speed: f64, samples: u32) -> bool {
@@ -699,6 +715,116 @@ pub unsafe extern "C" fn dspr_resampler_reset(resampler: *mut dspr_resampler) {
 pub unsafe extern "C" fn dspr_resampler_free(resampler: *mut dspr_resampler) {
     if !resampler.is_null() {
         drop(unsafe { Box::from_raw(resampler) });
+    }
+}
+
+/// A [`Recording`].
+pub struct dspr_recording(Recording);
+
+/// See [`Recording::new`]. The samples are copied. Null for 2^28 samples or more; a sound that is null counts as an empty one.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_recording_new(sound: *const dspr_sound, highest: f64) -> *mut dspr_recording {
+    let Some(sound) = (unsafe { sound.as_ref() }) else { return core::ptr::null_mut() };
+    if sound.length >= 1 << 28 {
+        return core::ptr::null_mut();
+    }
+    let samples = if sound.samples.is_null() { &[] } else { unsafe { from_raw_parts(sound.samples, sound.length) } };
+    Box::into_raw(Box::new(dspr_recording(Recording::new(samples, sound.loop_start, sound.loop_end, highest))))
+}
+/// Ends a recording that no player reads any more. Null is allowed.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_recording_free(recording: *mut dspr_recording) {
+    if !recording.is_null() {
+        drop(unsafe { Box::from_raw(recording) });
+    }
+}
+
+trait FromMemory {
+    fn sharing(&self, voices: usize, speed: f64) -> *mut dspr_player;
+    fn move_to(&mut self, voice: usize, speed: f64, samples: u32) -> bool;
+    fn go_to(&mut self, voice: usize, sample: usize) -> bool;
+    fn ended(&self, voice: usize, recording: &Recording) -> bool;
+    unsafe fn process(&mut self, recordings: *const *const dspr_recording, frames: *mut f32, count: usize);
+}
+
+impl<const N: usize> FromMemory for Player<N>
+where
+    Voices: Width<N>,
+{
+    fn sharing(&self, voices: usize, speed: f64) -> *mut dspr_player {
+        boxed!(voices, dyn FromMemory, dspr_player, |M| Player::<N>::sharing::<M>(self, speed))
+    }
+    fn move_to(&mut self, voice: usize, speed: f64, samples: u32) -> bool {
+        if voice < N {
+            Player::move_to(self, voice, speed, samples);
+        }
+        voice < N
+    }
+    fn go_to(&mut self, voice: usize, sample: usize) -> bool {
+        if voice < N {
+            Player::go_to(self, voice, sample);
+        }
+        voice < N
+    }
+    fn ended(&self, voice: usize, recording: &Recording) -> bool {
+        voice < N && Player::ended(self, voice, recording)
+    }
+    unsafe fn process(&mut self, recordings: *const *const dspr_recording, frames: *mut f32, count: usize) {
+        // SAFETY: the caller promises N recordings, and `count` frames of N samples.
+        unsafe {
+            let recordings = from_raw_parts(recordings, N);
+            if recordings.iter().all(|recording| !recording.is_null()) {
+                self.process(&core::array::from_fn(|v| &(*recordings[v]).0), from_raw_parts_mut(frames.cast(), count));
+            }
+        }
+    }
+}
+
+/// A [`Player`] with any number of voices.
+pub struct dspr_player(Box<dyn FromMemory>);
+
+/// See [`Player::new`]. `quality` as in [`dspr_resampler_new`].
+#[no_mangle]
+pub extern "C" fn dspr_player_new(voices: usize, quality: u32, speed: f64) -> *mut dspr_player {
+    let all = [Quality::Linear, Quality::Cubic, Quality::Quick, Quality::Good, Quality::Fine];
+    let Some(quality) = all.get(quality as usize).copied() else { return core::ptr::null_mut() };
+    boxed!(voices, dyn FromMemory, dspr_player, |N| Player::<N>::new(quality, speed))
+}
+/// See [`Player::sharing`].
+#[no_mangle]
+pub unsafe extern "C" fn dspr_player_sharing(player: *const dspr_player, voices: usize, speed: f64) -> *mut dspr_player {
+    unsafe { player.as_ref() }.map_or(core::ptr::null_mut(), |player| player.0.sharing(voices, speed))
+}
+/// See [`Player::move_to`].
+#[no_mangle]
+pub unsafe extern "C" fn dspr_player_move_to(player: *mut dspr_player, voice: usize, speed: f64, samples: u32) -> bool {
+    unsafe { player.as_mut() }.is_some_and(|player| player.0.move_to(voice, speed, samples))
+}
+/// See [`Player::go_to`].
+#[no_mangle]
+pub unsafe extern "C" fn dspr_player_go_to(player: *mut dspr_player, voice: usize, sample: usize) -> bool {
+    unsafe { player.as_mut() }.is_some_and(|player| player.0.go_to(voice, sample))
+}
+/// See [`Player::ended`].
+#[no_mangle]
+pub unsafe extern "C" fn dspr_player_ended(player: *const dspr_player, voice: usize, recording: *const dspr_recording) -> bool {
+    match unsafe { (player.as_ref(), recording.as_ref()) } {
+        (Some(player), Some(recording)) => player.0.ended(voice, &recording.0),
+        _ => false,
+    }
+}
+/// See [`Player::process`]. `recordings` holds one for each voice; if one of them is null, nothing happens.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_player_process(player: *mut dspr_player, recordings: *const *const dspr_recording, frames: *mut f32, count: usize) {
+    if let (Some(player), false) = (unsafe { player.as_mut() }, recordings.is_null() || frames.is_null()) {
+        unsafe { player.0.process(recordings, frames, count) }
+    }
+}
+/// Ends a player. Null is allowed.
+#[no_mangle]
+pub unsafe extern "C" fn dspr_player_free(player: *mut dspr_player) {
+    if !player.is_null() {
+        drop(unsafe { Box::from_raw(player) });
     }
 }
 

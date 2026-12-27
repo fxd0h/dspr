@@ -96,6 +96,8 @@ What stays open: the bits of a result that is not a number, and, outside the mod
 - The module `block`: all forms against each other and against a model that computes in whole numbers of 128 bits, in 13 floating-point modes: flush to zero,
   alternate NaN rules, and the four directions of rounding.
 - The resampler with tones: their level, all that does not belong to them, and what folds back; and against its own kernel, computed for each place.
+- The filter that follows the speed, and the player with its copies: tones at nine speeds, tones that have no place in the output, glides against the tone itself and against the
+  kernel, a new speed at every sample, and the speeds where the copy changes.
 - Loops against the same loop written out, and all whole numbers of 16 and 24 bits there and back.
 - The reverb's time at low and high tones, its density, its level, and the likeness of its two sides.
 - `Head` against the formulas of its paper; `Ears` for left and right, front and back, and the notch that climbs with the height; moves of all of them for clicks.
