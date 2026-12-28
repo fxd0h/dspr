@@ -250,8 +250,8 @@ For C and C++ there are `c_example.c` and `c_player.c`, for Swift `example.swift
 | the same, sound in memory | `Recording` and `Player` | the same sound for much less time above 2, but the recording takes up to twice the memory of the sound |
 | voices into a stereo sum | `Mixer`, with `pan` | |
 | voices into 1, 6 or any other number of outputs, sends | `Matrix` | |
-| headphones, left and right only | `Head` | a ball for a head: 1.61 ns for one voice |
-| headphones with height, front and back | `Ears` | a measured head. 15.92 ns for one voice alone, 1.85 for each of 16 |
+| headphones, left and right only | `Head` | a ball for a head: 1.59 ns for one voice |
+| headphones with height, front and back | `Ears` | a measured head. 15.95 ns for one voice alone, 1.84 for each of 16 |
 | headphones, more than 16 voices | `Ears` with one `EarFilters` | the filters run once for all |
 | a room | `Reverb`, one with two voices as a send | |
 | a room of your own design | `AllPass`, `Comb`, `Delay` | |
@@ -324,15 +324,15 @@ Nanoseconds for one sample of one voice, measured with the tables under [Speed](
 
 | | `plain` | `fast` | 4 voices | 8 voices |
 |---|---|---|---|---|
-| `block::biquad` | 0.83 | 0.84 | 0.28 | 0.27 |
-| `block::cascade` | 1.99 | 1.98 | 0.54 | 0.40 |
-| `block::one_pole` | 0.31 | 0.28 | 0.13 | 0.13 |
-| `block::envelope` | 1.86 | 1.86 | 0.50 | 0.28 |
-| `block::comb`, all taps at one place | 1.54 | 1.03 | 0.31 | 0.31 |
-| `block::comb`, taps at many places | | | 0.42 | 0.82 |
+| `block::biquad` | 0.84 | 0.82 | 0.28 | 0.27 |
+| `block::cascade` | 1.93 | 1.90 | 0.54 | 0.40 |
+| `block::one_pole` | 0.32 | 0.27 | 0.13 | 0.13 |
+| `block::envelope` | 1.77 | 1.79 | 0.49 | 0.28 |
+| `block::comb`, all taps at one place | 1.46 | 0.98 | 0.30 | 0.30 |
+| `block::comb`, taps at many places | | | 0.41 | 0.79 |
 
-With one voice `block::one_pole` takes 0.28 where `OnePole` takes 0.80, and `block::biquad` 0.84 where `Biquad` takes
-1.00. With 8 voices `Biquad` is the faster one: 0.15 in frames, 0.24 with a buffer for each voice.
+With one voice `block::one_pole` takes 0.27 where `OnePole` takes 0.77, and `block::biquad` 0.82 where `Biquad` takes
+0.98. With 8 voices `Biquad` is the faster one: 0.15 in frames, 0.24 with a buffer for each voice.
 
 ## How it works
 
@@ -347,7 +347,7 @@ how that is tested.
 
 <img src="https://raw.githubusercontent.com/fxd0h/dspr/main/docs/assets/times.svg" alt="Bars with the times of a biquad for 1, 4, 8 and 16 voices, dspr beside Apple's Accelerate and the crate biquad" width="100%">
 
-- For one voice Apple's Accelerate is faster than dspr: 1.5 times for one filter, and 2.0 times for four filters in a row.
+- For one voice Apple's Accelerate is faster than dspr: 1.4 times for one filter, and 2.0 times for four filters in a row.
 - From 4 voices on dspr is faster than Accelerate's filter for many channels. With 8 voices it takes 2.6 times less time for one filter, and 3.2
   times less for four in a row. With a buffer for each voice it is 1.7 times less for one filter.
 - Accelerate has much that dspr does not, above all Fourier transforms.
@@ -360,40 +360,40 @@ mode, Rust 1.98). Each is the median of five runs, and each run the median of 31
 
 | biquad | 1 voice | 2 | 4 | 8 | 16 |
 |---|---|---|---|---|---|
-| dspr, frames | 1.00 | 0.53 | 0.28 | 0.15 | 0.12 |
-| dspr, a buffer for each voice | 1.10 | 0.60 | 0.35 | 0.24 | 0.22 |
-| Accelerate `vDSP_biquad` | 0.69 |  |  |  |  |
-| Accelerate `vDSP_biquadm` | 0.79 | 1.16 | 0.43 | 0.40 | 0.40 |
-| crate `biquad` 0.6 | 1.85 |  |  |  |  |
-| **four filters in a row:** dspr, frames | 3.48 | 1.72 | 0.89 | 0.50 | 0.38 |
-| Accelerate `vDSP_biquad`, 4 sections | 2.17 |  |  |  |  |
-| Accelerate `vDSP_biquadm`, 4 sections | 1.77 | 2.34 | 1.60 | 1.60 | 1.59 |
+| dspr, frames | 0.98 | 0.50 | 0.27 | 0.15 | 0.12 |
+| dspr, a buffer for each voice | 1.06 | 0.59 | 0.34 | 0.24 | 0.22 |
+| Accelerate `vDSP_biquad` | 0.68 |  |  |  |  |
+| Accelerate `vDSP_biquadm` | 0.76 | 1.13 | 0.42 | 0.39 | 0.39 |
+| crate `biquad` 0.6 | 1.80 |  |  |  |  |
+| **four filters in a row:** dspr, frames | 3.40 | 1.68 | 0.88 | 0.49 | 0.38 |
+| Accelerate `vDSP_biquad`, 4 sections | 2.16 |  |  |  |  |
+| Accelerate `vDSP_biquadm`, 4 sections | 1.72 | 2.27 | 1.56 | 1.55 | 1.55 |
 
 | other effects, frames | 1 voice | 2 | 4 | 8 | 16 |
 |---|---|---|---|---|---|
-| OnePole | 0.80 | 0.42 | 0.24 | 0.14 | 0.09 |
-| Svf | 2.61 | 1.36 | 0.70 | 0.39 | 0.23 |
-| Svf, moving | 2.76 | 1.42 | 0.73 | 0.42 | 0.43 |
-| Envelope | 1.84 | 0.95 | 0.49 | 0.27 | 0.16 |
-| Compressor | 3.78 | 1.96 | 1.11 | 1.05 | 0.96 |
-| Limiter, 1.5 ms ahead | 4.90 | 2.67 | 1.42 | 0.83 | 0.61 |
-| Gain | 0.09 | 0.17 | 0.11 | 0.07 | 0.06 |
-| Mixer | 0.62 | 0.34 | 0.19 | 0.14 | 0.11 |
-| Matrix, to 1 | 0.55 | 0.31 | 0.18 | 0.09 | 0.06 |
-| Matrix, to 6 | 0.89 | 0.83 | 0.59 | 0.42 | 0.35 |
-| Delay, 1000.5 samples | 0.54 | 0.55 | 0.64 | 0.79 | 0.81 |
-| Delay, moving | 3.07 | 1.22 | 1.06 | 1.23 | 1.77 |
-| Comb, 1000.5 samples | 0.33 | 0.39 | 0.39 | 0.43 | 0.45 |
-| Comb, 2.5 samples | 1.46 | 0.85 | 0.73 | 0.68 | 0.89 |
-| AllPass, 1000 samples | 0.27 | 0.33 | 0.32 | 0.37 | 0.37 |
-| Reverb | 1.68 | 1.89 | 1.05 | 1.09 | 1.12 |
-| Head | 1.61 | 1.12 | 0.87 | 0.75 | 0.68 |
-| Head, moving | 2.57 | 2.03 | 1.74 | 1.57 | 1.51 |
-| Ears | 15.92 | 8.53 | 4.60 | 2.75 | 1.85 |
-| Ears, moving | 16.82 | 9.36 | 5.63 | 3.81 | 2.91 |
+| OnePole | 0.77 | 0.41 | 0.23 | 0.14 | 0.09 |
+| Svf | 2.52 | 1.31 | 0.68 | 0.39 | 0.23 |
+| Svf, moving | 2.70 | 1.41 | 0.72 | 0.42 | 0.42 |
+| Envelope | 1.76 | 0.92 | 0.48 | 0.27 | 0.16 |
+| Compressor | 3.75 | 1.95 | 1.11 | 1.05 | 0.96 |
+| Limiter, 1.5 ms ahead | 4.67 | 2.58 | 1.39 | 0.83 | 0.60 |
+| Gain | 0.09 | 0.17 | 0.11 | 0.08 | 0.06 |
+| Mixer | 0.61 | 0.34 | 0.19 | 0.14 | 0.11 |
+| Matrix, to 1 | 0.54 | 0.31 | 0.18 | 0.09 | 0.06 |
+| Matrix, to 6 | 0.88 | 0.83 | 0.59 | 0.42 | 0.35 |
+| Delay, 1000.5 samples | 0.54 | 0.55 | 0.64 | 0.80 | 0.86 |
+| Delay, moving | 3.06 | 1.21 | 1.06 | 1.23 | 1.97 |
+| Comb, 1000.5 samples | 0.32 | 0.38 | 0.36 | 0.41 | 0.45 |
+| Comb, 2.5 samples | 1.39 | 0.82 | 0.72 | 0.68 | 0.89 |
+| AllPass, 1000 samples | 0.27 | 0.33 | 0.33 | 0.37 | 0.37 |
+| Reverb | 1.68 | 1.88 | 1.05 | 1.09 | 1.12 |
+| Head | 1.59 | 1.11 | 0.85 | 0.75 | 0.68 |
+| Head, moving | 2.56 | 2.00 | 1.72 | 1.56 | 1.50 |
+| Ears | 15.95 | 8.46 | 4.59 | 2.77 | 1.84 |
+| Ears, moving | 16.84 | 9.34 | 5.58 | 3.82 | 2.88 |
 
 The filters of `Ears` run once for all its voices, so one voice alone is dear. With one bank of filters (`EarFilters`) for many `Ears`, a voice costs
-1.44 with 32 voices, 1.23 with 64 and 1.12 with 128; moving, 2.51, 2.29 and 2.18.
+1.42 with 32 voices, 1.22 with 64 and 1.11 with 128; moving, 2.47, 2.27 and 2.16.
 
 ### Sounds at other speeds
 
@@ -401,14 +401,14 @@ The filters of `Ears` run once for all its voices, so one voice alone is dear. W
 
 | | 1 voice | 2 | 4 | 8 | 16 |
 |---|---|---|---|---|---|
-| Linear | 0.78 | 0.75 | 0.72 | 0.77 | 0.73 |
-| Cubic | 0.89 | 0.91 | 0.85 | 0.85 | 0.85 |
-| Quick | 1.11 | 1.09 | 1.08 | 1.11 | 1.08 |
-| Good | 1.95 | 1.91 | 1.90 | 1.97 | 1.93 |
-| Fine | 5.62 | 5.59 | 5.47 | 5.51 | 5.71 |
-| Good, twice as fast | 2.04 | 2.91 | 3.32 | 3.53 | 3.68 |
-| Good, moving | 2.35 | 2.30 | 2.29 | 2.30 | 2.30 |
-| Good, voices in step | 1.95 | 1.67 | 1.21 | 1.23 | 1.23 |
+| Linear | 0.75 | 0.73 | 0.71 | 0.71 | 0.72 |
+| Cubic | 0.89 | 0.86 | 0.84 | 0.84 | 0.84 |
+| Quick | 1.08 | 1.07 | 1.05 | 1.05 | 1.05 |
+| Good | 1.93 | 1.88 | 1.85 | 1.86 | 1.87 |
+| Fine | 5.53 | 5.44 | 5.41 | 5.47 | 5.62 |
+| Good, twice as fast | 2.04 | 2.85 | 3.25 | 3.46 | 3.59 |
+| Good, moving | 2.20 | 2.15 | 2.13 | 2.14 | 2.13 |
+| Good, voices in step | 1.93 | 1.59 | 1.23 | 1.23 | 1.24 |
 
 Voices that stand at the same place and speed share their weights and cost less.
 
@@ -417,12 +417,12 @@ The filter that follows the speed, 16 voices in one call. The first five columns
 
 | at the speed | 0.92 | 1.5 | 3.3 | 4.7 | 8 | 4.7, standing | 4.7, in step |
 |---|---|---|---|---|---|---|---|
-| `Resampler::following`, Quick | 1.13 | 3.34 | 4.55 | 5.58 | 8.33 | 3.30 | 1.75 |
-| `Player`, Quick | 1.14 | 3.55 | 3.52 | 3.51 | 3.48 | 1.99 | 1.03 |
-| `Resampler::following`, Good | 2.53 | 5.57 | 10.48 | 13.88 | 22.74 | 8.32 | 4.27 |
-| `Player`, Good | 2.25 | 5.80 | 6.21 | 5.28 | 7.06 | 3.40 | 1.48 |
-| `Resampler::following`, Fine | 6.22 | 16.80 | 34.98 | 49.99 | 70.13 | 25.33 | 10.60 |
-| `Player`, Fine | 5.50 | 16.59 | 19.92 | 15.23 | 17.43 | 9.50 | 4.03 |
+| `Resampler::following`, Quick | 1.09 | 3.28 | 4.54 | 5.57 | 8.30 | 3.22 | 1.72 |
+| `Player`, Quick | 1.04 | 3.45 | 3.41 | 3.40 | 3.35 | 1.79 | 1.02 |
+| `Resampler::following`, Good | 2.28 | 5.56 | 10.49 | 13.75 | 22.70 | 8.34 | 4.16 |
+| `Player`, Good | 2.08 | 5.59 | 5.90 | 5.06 | 6.66 | 3.19 | 1.46 |
+| `Resampler::following`, Fine | 6.03 | 16.85 | 34.90 | 49.89 | 69.61 | 25.33 | 10.45 |
+| `Player`, Fine | 5.43 | 16.28 | 19.63 | 14.93 | 17.11 | 9.45 | 3.95 |
 
 The same on x86-64, at speeds that stand still: one core of an Intel Core Ultra 7 155H on Linux with AVX2. Other programs ran beside it, so this is the processor time of the
 thread, the least of 60 rounds, the mean of two runs. The first number is for one voice, the second for each of 16.
@@ -446,7 +446,7 @@ before 2, 4 or 8, and there it costs more: that is the column 1.95.
 | `samples::from_i16` | 0.05 |
 | `samples::to_i16` | 0.25 |
 | `samples::from_i24` | 0.24 |
-| `samples::to_i24` | 0.36 |
+| `samples::to_i24` | 0.35 |
 | `samples::from_i24_in_32` | 0.06 |
 | `samples::to_i24_in_32` | 0.23 |
 

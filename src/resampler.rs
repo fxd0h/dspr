@@ -4,7 +4,7 @@
 use crate::delay::between;
 use crate::design::limited;
 use crate::kernel::{Blend, Family, Kernel, Span, Tables, Weights};
-use crate::lanes::{fused, run, sums, transpose, unzip, Lanes, Voices, Width, Work, F2, F4};
+use crate::lanes::{apart, fused, run, sums, transpose, unzip, Lanes, Voices, Width, Work, F2, F4};
 use std::sync::Arc;
 
 /// How much a [`Resampler`] looks at for each output. The levels hold for speeds up to the one given to [`Resampler::new`], and the frequencies for an
@@ -632,9 +632,9 @@ fn together<const V: usize, const MOVING: bool>(kernel: &Kernel, taps: usize, x:
     }
 }
 
-/// `V` voices at the same place and speed, or one, through one table.
+/// The loops of `one_table`.
 #[inline(always)]
-pub(crate) fn one_table<const V: usize>(kernel: &Kernel, taps: usize, x: [&[f32]; V], stride: &mut Stride, moving: bool, out: &mut [f32]) {
+fn through<const V: usize>(kernel: &Kernel, taps: usize, x: [&[f32]; V], stride: &mut Stride, moving: bool, out: &mut [f32]) {
     // Four outputs side by side need more than the 16 vector registers of x86-64; there one after the other is quicker.
     if V > 1 || cfg!(target_arch = "x86_64") {
         if moving {
@@ -655,13 +655,24 @@ pub(crate) fn one_table<const V: usize>(kernel: &Kernel, taps: usize, x: [&[f32]
     }
 }
 
-/// The same as `one_table` in one form for all lengths. `one_table` once more at each place that needs a table would make the program large and slow to compile.
+macro_rules! tables {
+    ($($name:ident $v:literal)*) => {$(
+        apart! {
+            fn $name(kernel: &Kernel, taps: usize, x: &[&[f32]], stride: &mut Stride, moving: bool, out: &mut [f32]) {
+                through::<$v>(kernel, taps, x.as_chunks().0[0], stride, moving, out)
+            }
+        }
+    )*};
+}
+tables! { table_1 1 table_2 2 table_4 4 }
+
+/// `V` voices at the same place and speed, or one, through one table.
 #[inline(always)]
-pub(crate) fn any_table<const V: usize, const MOVING: bool>(kernel: &Kernel, taps: usize, x: [&[f32]; V], stride: &mut Stride, out: &mut [f32]) {
-    if V > 1 || cfg!(target_arch = "x86_64") {
-        together::<V, MOVING>(kernel, taps, x, stride, out);
-    } else {
-        alone::<MOVING, false>(kernel, taps, x[0], stride, out);
+pub(crate) fn one_table<const V: usize>(kernel: &Kernel, taps: usize, x: [&[f32]; V], stride: &mut Stride, moving: bool, out: &mut [f32]) {
+    match V {
+        1 => table_1(kernel, taps, &x, stride, moving, out),
+        2 => table_2(kernel, taps, &x, stride, moving, out),
+        _ => table_4(kernel, taps, &x, stride, moving, out),
     }
 }
 
@@ -715,7 +726,7 @@ pub(crate) fn steady<const V: usize>(family: &Family, span: &Span, blend: &mut B
     let mut ahead = *stride;
     let places = (0..out.len() / V).map(|_| ahead.next::<false>().1);
     let kernel = blend.with(&family.tables(span), places);
-    any_table::<V, false>(kernel, span.taps, x, stride, out);
+    one_table::<V>(kernel, span.taps, x, stride, false, out);
 }
 
 /// One voice in a straight line or a curve through its last two or four samples.
@@ -833,6 +844,17 @@ fn play<const V: usize>(kind: &Kind, taps: usize, readers: &mut [Reader; V], wal
     }
 }
 
+macro_rules! plays {
+    ($($name:ident $v:literal)*) => {$(
+        apart! {
+            fn $name(kind: &Kind, taps: usize, readers: &mut [Reader], walk: &mut Walk, blend: Option<&mut Blend>, out: &mut [f32]) {
+                play::<$v>(kind, taps, &mut readers.as_chunks_mut().0[0], walk, blend, out)
+            }
+        }
+    )*};
+}
+plays! { play_1 1 play_2 2 play_4 4 }
+
 impl<const N: usize> Run<'_, N>
 where
     Voices: Width<N>,
@@ -853,14 +875,18 @@ where
         for frames in output.chunks_mut(PART) {
             if V > 1 && matches!(kind, Kind::Table(_) | Kind::Follows(_)) && walk.iter().all(|other| *other == walk[0]) {
                 let out = &mut out.as_flattened_mut()[..V * frames.len()];
-                play::<V>(kind, taps, &mut readers, &mut walk[0], blends.get_mut(first), out);
+                let blend = blends.get_mut(first);
+                match V {
+                    2 => play_2(kind, taps, &mut readers, &mut walk[0], blend, out),
+                    _ => play_4(kind, taps, &mut readers, &mut walk[0], blend, out),
+                }
                 (1..V).for_each(|k| walk[k] = walk[0]);
                 for (frame, out) in frames.iter_mut().zip(out.as_chunks::<V>().0) {
                     frame[first..][..V].copy_from_slice(out);
                 }
             } else {
                 for (k, ((reader, walk), out)) in readers.iter_mut().zip(walk.iter_mut()).zip(&mut out).enumerate() {
-                    play::<1>(kind, taps, core::array::from_mut(reader), walk, blends.get_mut(first + k), &mut out[..frames.len()]);
+                    play_1(kind, taps, core::slice::from_mut(reader), walk, blends.get_mut(first + k), &mut out[..frames.len()]);
                 }
                 put::<V, N>(&out, frames, first);
             }

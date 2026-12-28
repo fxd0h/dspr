@@ -3,8 +3,8 @@
 
 use crate::design::limited;
 use crate::kernel::{half_band, stay, Blend, Family, Kernel, Span, ONE};
-use crate::lanes::{fused, run, Lanes, Voices, Width, Work};
-use crate::resampler::{any_table, filtered, follow, one_table, put, spanned, steady, steps, Stride, Walk, PART, SIDE};
+use crate::lanes::{apart, fused, run, Lanes, Voices, Width, Work};
+use crate::resampler::{filtered, follow, one_table, put, spanned, steady, steps, Stride, Walk, PART, SIDE};
 use crate::Quality;
 use std::sync::Arc;
 
@@ -393,18 +393,10 @@ fn go<const V: usize>(octave: &Octave, recordings: &[&Recording; V], walk: &mut 
             let mut second = [0.0f32; SIDE * PART];
             let second = &mut second[..out.len()];
             let (x, mut stride) = begin(level + 1, octave.family.first_taps);
-            if moving {
-                any_table::<V, true>(&octave.family.first, octave.family.first_taps, x, &mut stride, second);
-            } else {
-                any_table::<V, false>(&octave.family.first, octave.family.first_taps, x, &mut stride, second);
-            }
+            one_table::<V>(&octave.family.first, octave.family.first_taps, x, &mut stride, moving, second);
             let (x, mut stride) = begin(level, octave.taps);
             low_bits = stride.place;
-            if moving {
-                any_table::<V, true>(&octave.last, octave.taps, x, &mut stride, out);
-            } else {
-                any_table::<V, false>(&octave.last, octave.taps, x, &mut stride, out);
-            }
+            one_table::<V>(&octave.last, octave.taps, x, &mut stride, moving, out);
             end = stride;
             let mut speed = lead.speed;
             for (frame, second) in out.as_chunks_mut::<V>().0.iter_mut().zip(second.as_chunks::<V>().0) {
@@ -423,6 +415,17 @@ fn go<const V: usize>(octave: &Octave, recordings: &[&Recording; V], walk: &mut 
     }
     now
 }
+
+macro_rules! goes {
+    ($($name:ident $v:literal)*) => {$(
+        apart! {
+            fn $name(octave: &Octave, recordings: &[&Recording], walk: &mut [Walk], blend: &mut Blend, out: &mut [f32]) -> usize {
+                go::<$v>(octave, &recordings.as_chunks().0[0], &mut walk.as_chunks_mut().0[0], blend, out)
+            }
+        }
+    )*};
+}
+goes! { go_1 1 go_2 2 go_4 4 }
 
 struct Run<'a, const N: usize>(&'a mut Player<N>, &'a [&'a Recording; N], &'a mut [[f32; N]]);
 
@@ -450,7 +453,11 @@ where
                 if !(0..V).all(|v| same(&now[v]) == one && !recordings[v].silent(now[v].place) && recordings[v].copies.len() == recordings[0].copies.len()) {
                     break;
                 }
-                done += go::<V>(octave, &recordings, &mut now, &mut blends[0], &mut frames[V * done..V * part.len()]);
+                let (blend, out) = (&mut blends[0], &mut frames[V * done..V * part.len()]);
+                done += match V {
+                    2 => go_2(octave, &recordings, &mut now, blend, out),
+                    _ => go_4(octave, &recordings, &mut now, blend, out),
+                };
             }
             for (frame, from) in part[..done].iter_mut().zip(frames.as_chunks::<V>().0) {
                 frame[first..][..V].copy_from_slice(from);
@@ -467,7 +474,7 @@ where
                         (alone..rest).for_each(|_| now[v].turn());
                         break;
                     }
-                    alone += go::<1>(octave, &[recordings[v]], core::array::from_mut(&mut now[v]), &mut blends[v], &mut out[v][alone..rest]);
+                    alone += go_1(octave, &recordings[v..=v], &mut now[v..=v], &mut blends[v], &mut out[v][alone..rest]);
                 }
             }
             put::<V, N>(&out, &mut part[done..], first);

@@ -401,11 +401,30 @@ pub trait Work {
     fn plain(self);
 }
 
+/// A loop that stands apart from those that call it: compiled once, in this library, and not again for each number of voices in each program. For Windows LLVM looks through a whole
+/// function again for each loop in it, if the function has something to drop; with these loops in line that took over an hour. Only the fast form of a [`Work`] may call it.
+macro_rules! apart {
+    (fn $name:ident($($arg:ident: $type:ty),* $(,)?) $(-> $out:ty)? $body:block) => {
+        #[inline(always)]
+        fn $name($($arg: $type),*) $(-> $out)? {
+            #[inline(never)]
+            #[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2,fma"))]
+            fn apart($($arg: $type),*) $(-> $out)? $body
+            // SAFETY: `run` calls the fast form only where the two features are.
+            #[cfg(target_arch = "x86_64")]
+            return unsafe { apart($($arg),*) };
+            #[cfg(not(target_arch = "x86_64"))]
+            apart($($arg),*)
+        }
+    };
+}
+pub(crate) use apart;
+
 /// Runs the fast form where the processor has a fused multiply-add, else the plain one. All ARM64 processors have it. On x86-64 it came with AVX2, so
 /// the two are asked for together.
 #[inline(always)]
 pub fn run(job: impl Work) {
-    if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
+    if cfg!(any(target_arch = "aarch64", all(target_feature = "avx2", target_feature = "fma"))) {
         return job.fast();
     }
     #[cfg(target_arch = "x86_64")]
