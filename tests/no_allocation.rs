@@ -50,6 +50,8 @@ where
     let mut all_pass = AllPass::<N>::new(5000, 300, 0.5);
     let mut reverb = Reverb::<N>::new(48000.0, 1.0, 0.01, ReverbSettings::default());
     let mut resampler = Resampler::<N>::new(Quality::Good, 1.0);
+    let (mut following, mut player) = (Resampler::<N>::following(Quality::Good, 1.0, 4.7), Player::<N>::new(Quality::Good, 1.0));
+    let recording = Recording::new(&[0.5; 777], 100, 700, 4.7);
     let mut head = Head::<N>::new(48000.0, 0.0875);
     let mut ears = Ears::<N>::new(48000.0, Model::Kemar);
     let (mut filters, mut buses) = (EarFilters::new(48000.0, Model::Kemar), vec![[0.0f32; 16]; 1000]);
@@ -76,7 +78,16 @@ where
         resampler.process(&[&input; N], block);
         resampler.process_plain(&[&input[..100]; N], block);
         resampler.reset_voice(0);
+        following.reset_voice(0);
+        player.reset_voice(0);
         resampler.reset();
+        following.move_to(0, 4.7, 300);
+        following.process(&[&input; N], block);
+        following.process_plain(&[&input; N], block);
+        player.move_to(0, 4.7, 300);
+        player.process(&[&recording; N], block);
+        player.process_plain(&[&recording; N], block);
+        player.go_to(0, 9);
         head.move_to(0, 1.0, 0.5, 300);
         head.add(block, &mut sum);
         head.add_plain(block, &mut sum);

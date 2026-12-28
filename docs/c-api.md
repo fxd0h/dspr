@@ -39,6 +39,25 @@ and the reverb. `dspr_from_i16` and its kind turn whole numbers into floats and 
 sound. More than 16 voices around one listener go through one bank of filters: each `dspr_ears` adds to the buses with `dspr_ears_add_to_buses`, and
 `dspr_ear_filters_add` turns the buses into stereo. [examples/c_example.c](https://github.com/fxd0h/dspr/blob/main/examples/c_example.c) does it.
 
+## A sound in memory that changes its speed
+
+```c
+dspr_sound sound = { samples, length, 0, length };               /* all of it is a loop */
+dspr_recording* engine = dspr_recording_new(&sound, 4.7);        /* for speeds to 4.7; it copies the samples */
+dspr_player* player = dspr_player_new(2, DSPR_GOOD, 1.0);
+const dspr_recording* each[2] = { engine, engine };              /* one for each voice */
+
+dspr_player_move_to(player, 0, 4.7, 24000);                      /* in the audio thread */
+dspr_player_process(player, each, frames, frame_count);
+
+dspr_player_move_to(player, 1, dspr_player_speed(player, 0), 0); /* the second voice joins the first one in step */
+dspr_player_go_to_place(player, 1, dspr_player_place(player, 0));
+```
+
+Free a recording only when no player reads it any more. For a sound that comes in piece by piece there is `dspr_resampler_new_following`. `dspr_player_sharing` and
+`dspr_resampler_sharing` make further ones with the same tables. [examples/c_player.c](https://github.com/fxd0h/dspr/blob/main/examples/c_player.c) plays such an engine around the
+head of a listener.
+
 ## Swift
 
 `include/module.modulemap` lets Swift import the header as `CDspr`.
@@ -48,6 +67,8 @@ unit gets them:
 ```bash
 swiftc -I include -L target/release examples/example.swift -o target/swift_example
 ```
+
+[examples/player.swift](https://github.com/fxd0h/dspr/blob/main/examples/player.swift) does the same with a recording, a player and `Ears`.
 
 <!-- SPDX-License-Identifier: GPL-3.0-only
      Copyright (C) 2026 fxd0h <weimaraner@gmail.com> -->

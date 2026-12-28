@@ -55,19 +55,19 @@ struct Cases(Vec<Case>);
 
 impl Cases {
     fn add(&mut self, name: impl Into<String>, voices: usize, mut call: impl FnMut() + 'static) {
+        let name = name.into();
+        // `-- --only NAME` keeps the cases whose name begins so.
+        if std::env::args().skip_while(|word| word != "--only").nth(1).is_some_and(|only| !name.starts_with(&only)) {
+            return;
+        }
         // So many calls that one round takes about 5 ms.
         let start = Instant::now();
         (0..200).for_each(|_| call());
         let calls = (200.0 * 5e-3 / start.elapsed().as_secs_f64()).ceil() as usize;
-        self.0.push(Case { name: name.into(), voices, call: Box::new(call), calls, times: vec![] });
+        self.0.push(Case { name, voices, call: Box::new(call), calls, times: vec![] });
     }
 
     fn run(&mut self) {
-        // `-- --only NAME` keeps the cases whose name begins so.
-        let mut words = std::env::args().skip_while(|word| word != "--only").skip(1);
-        if let Some(name) = words.next() {
-            self.0.retain(|case| case.name.starts_with(&name));
-        }
         let before = clock();
         for round in 0..ROUNDS + 2 {
             for case in &mut self.0 {
@@ -180,6 +180,32 @@ where
             let sounds = [Looped { sound: black_box(&sound), start: 0, end: 2048 }; N];
             resampler.process_loops(&sounds, &mut at, black_box(&mut block));
         });
+    }
+    // The filter that follows the speed, and recordings with copies. The speeds move by next to nothing, so that they stay what the name says, or stand still, or are the same for all.
+    for quality in [Quality::Quick, Quality::Good, Quality::Fine].into_iter().filter(|_| N == 1 || N == 16) {
+        let (following, player) = (Resampler::<N>::following(quality, 1.0, 8.0), Player::<N>::new(quality, 1.0));
+        let recording = std::rc::Rc::new(Recording::new(&sound, 0, 2048, 8.0));
+        for speed in [0.919, 1.5, 1.95, 3.3, 4.7, 8.0] {
+            for way in ["", ", standing", ", one pace"] {
+                let (mut resampler, mut player) = (following.sharing::<N>(speed), player.sharing::<N>(speed));
+                for v in (0..N).filter(|_| way != ", one pace") {
+                    let own = speed * (1.0 - 0.01 * v as f64);
+                    resampler.move_to(v, own, 0);
+                    player.move_to(v, own, 0);
+                    if way.is_empty() {
+                        resampler.move_to(v, own * 0.99, u32::MAX);
+                        player.move_to(v, own * 0.99, u32::MAX);
+                    }
+                }
+                let (sound, mut at, mut block) = (sound.clone(), [0; N], noise::<N>(1));
+                cases.add(format!("Following, {quality:?}, {speed}{way}"), N, move || {
+                    let sounds = [Looped { sound: black_box(&sound), start: 0, end: 2048 }; N];
+                    resampler.process_loops(&sounds, &mut at, black_box(&mut block));
+                });
+                let (recording, mut block) = (recording.clone(), noise::<N>(1));
+                cases.add(format!("Player, {quality:?}, {speed}{way}"), N, move || player.process(&[black_box(&recording); N], black_box(&mut block)));
+            }
+        }
     }
     for moving in [false, true] {
         let (mut head, input, mut sum) = (Head::<N>::new(RATE, 0.0875), noise::<N>(1), vec![[0.0f32; 2]; FRAMES]);
@@ -432,7 +458,11 @@ fn main() {
         effects::<4>(&mut cases);
         effects::<8>(&mut cases);
         effects::<16>(&mut cases);
-        cases.0.retain(|case| ["samples", "Resampler", "AllPass", "Reverb", "Head", "Ears", "Matrix", "Mixer"].iter().any(|name| case.name.starts_with(name)));
+        cases.0.retain(|case| {
+            ["samples", "Resampler", "Following", "Player", "AllPass", "Reverb", "Head", "Ears", "Matrix", "Mixer"]
+                .iter()
+                .any(|name| case.name.starts_with(name))
+        });
         return cases.run();
     }
     #[cfg(all(feature = "block", target_arch = "aarch64"))]

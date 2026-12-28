@@ -3,16 +3,17 @@
 
 [package]
 name = "dspr"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.88"
 authors = ["fxd0h <weimaraner@gmail.com>"]
 license = "GPL-3.0-only"
-description = "Sound functions for 1 to 16 voices at once that give the same bits on every machine: filters, delay, compressor, limiter, mixer"
+description = "Sound functions for 1 to 16 voices at once that give the same bits on every machine: filters, resampler, reverb, voices around the head, compressor, mixer"
+readme = "README.md"
 repository = "https://github.com/fxd0h/dspr"
-keywords = ["audio", "dsp", "filter", "deterministic", "neon"]
-categories = ["multimedia::audio"]
-exclude = [".github", "docs/assets"]
+keywords = ["audio", "dsp", "filter", "deterministic", "resampler"]
+categories = ["multimedia::audio", "game-development"]
+exclude = [".*", "docs/assets", "check.sh", "tools/faults.py", "tools/package.py", "tools/words.py"]
 documentation = "https://docs.rs/dspr"
 
 [features]
@@ -23,19 +24,21 @@ block = []
 
 # The module `block` exists on ARM64 only, so the documentation is built there.
 [package.metadata.docs.rs]
-features = ["block"]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 default-target = "aarch64-unknown-linux-gnu"
 targets = []
 
 [dev-dependencies]
 biquad = "0.6"
 
+[[example]]
+name = "block"
+required-features = ["block"]
+
 [[bench]]
 name = "times"
 harness = false
-
-[lints.rust]
-missing_docs = "warn"
 
 [profile.release]
 opt-level = 3

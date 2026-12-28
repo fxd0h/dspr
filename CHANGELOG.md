@@ -1,5 +1,20 @@
 # Changes
 
+## 0.5.0
+
+The bits of all results of 0.4.0 stay the same.
+
+- New: `Resampler::following`, whose filter follows the speed of each voice at every sample. `Resampler::new` keeps its one filter: that is faster above the speed 1 and
+  needs less memory.
+- New: `Recording` and `Player`, for sounds in memory with halved copies: a fast voice takes hardly more time than a slow one. A loop may have any length; the copies take less than
+  the sound itself.
+- New: `Player::place`, `go_to_place` and `speed`, so that a second voice starts in step with a first one, and `Recording::sample_at`, which tells the sample in the loop.
+- New: `Resampler::sharing` and `Player::sharing`, for more of them with the same tables.
+- All of them have a C interface.
+- Faster on x86-64: `Resampler` with 4 voices or more. The compiler had put their loop into a function without the vector instructions.
+- Examples: an engine, a voice in step, a room with sends, six outputs, a passing car, the module `block`, the memory of each type, and a player in C and in Swift.
+- The package holds the Apache licence and a notice for the numbers of `Ears`. The documentation shows which part needs which feature, the C interface among them.
+
 ## 0.4.0
 
 The bits of all results of 0.3.0 stay the same.

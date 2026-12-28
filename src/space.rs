@@ -42,6 +42,15 @@ pub enum Fall {
 }
 
 /// The volume of a sound over its distance. The distance is first limited to the range from `nearest` to `farthest`.
+///
+/// ```
+/// use dspr::space::{Distance, Fall};
+///
+/// let air = Distance::default();
+/// assert_eq!([0.5, 1.0, 2.0, 4.0].map(|metres| air.gain(metres)), [1.0, 1.0, 0.5, 0.25]);
+/// let line = Distance { fall: Fall::Linear, farthest: 11.0, ..air };
+/// assert_eq!([1.0, 6.0, 11.0].map(|metres| line.gain(metres)), [1.0, 0.5, 0.0]);
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct Distance {
@@ -89,6 +98,14 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// The speed at which a moving sound must be played for a listener who may move too: above 1 while they come nearer. Places in metres, `sound` and the velocities
 /// in metres in a second. To make the effect stronger or weaker, multiply both velocities.
 ///
+/// ```
+/// use dspr::space::{doppler, SOUND};
+///
+/// // A car at 30 metres in a second, first 100 metres to the left of a listener who stands, then as far to the right.
+/// let pitch = |x| doppler(SOUND, [0.0; 3], [0.0; 3], [x, 4.0, 0.0], [30.0, 0.0, 0.0]);
+/// assert!((pitch(-100.0) - 1.096).abs() < 0.001 && (pitch(100.0) - 0.920).abs() < 0.001);
+/// ```
+///
 /// `(sound - l) / (sound - s)`, where l and s are the parts of the two velocities along the line from the source to the listener. They are limited to 0.95 times the
 /// speed of sound, so the result lies from 0.025 to 39. It is 1 if the two are at one place or a number is not finite.
 pub fn doppler(sound: f64, listener: [f64; 3], its_velocity: [f64; 3], source: [f64; 3], velocity: [f64; 3]) -> f64 {
@@ -123,6 +140,13 @@ pub fn seen_from(listener: [f64; 3], right: [f64; 3], source: [f64; 3]) -> Seen 
 }
 
 /// The direction of a sound as a listener sees it: how far to the right, up and to the front, in the unit of the places. For [`Ears`](crate::Ears).
+///
+/// ```
+/// use dspr::space::direction;
+///
+/// // The listener looks along x, and the sound is behind and above.
+/// assert_eq!(direction([0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [-2.0, 0.0, 3.0]), [0.0, 3.0, -2.0]);
+/// ```
 ///
 /// `front` points where the listener looks and `up` out of the top of the head; they turn with the head. They may have any length but 0, and `up` need not
 /// stand at a right angle to `front`: only the part that does counts. Right is where the right hand is in a world whose axes x, y and z go to the right, to the front and up; in one

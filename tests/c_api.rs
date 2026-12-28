@@ -178,26 +178,74 @@ where
 
         let sound: Vec<f32> = Random(5).block::<1>(0, 200).into_iter().flatten().collect();
         for (number, quality) in [Quality::Linear, Quality::Cubic, Quality::Quick, Quality::Good, Quality::Fine].into_iter().enumerate() {
-            let c = dspr_resampler_new(N, number as u32, 0.9);
-            let mut rust = Resampler::<N>::new(quality, 0.9);
-            assert!(dspr_resampler_move_to(c, last, 1.5, 50) && !dspr_resampler_move_to(c, N, 1.0, 0));
-            rust.move_to(last, 1.5, 50);
-            assert_eq!((dspr_resampler_needs(c, last, 77), dspr_resampler_needs(c, N, 77)), (rust.needs(last, 77), 0));
-            assert_eq!(dspr_resampler_ahead(c), rust.ahead());
-            let mut sounds = [dspr_sound { samples: sound.as_ptr(), length: 200, loop_start: 0, loop_end: 0 }; N];
-            let mut looped = [Looped::once(&sound); N];
-            (sounds[last].loop_start, sounds[last].loop_end) = (30, 99);
-            (looped[last].start, looped[last].end) = (30, 99);
-            for _ in 0..2 {
-                let (mut at, mut a, mut b) = ([[0; N]; 2], vec![[0.0f32; N]; 300], vec![[0.0f32; N]; 300]);
-                dspr_resampler_process(c, sounds.as_ptr(), at[0].as_mut_ptr(), a.as_mut_ptr().cast(), 300);
-                rust.process_loops(&looped, &mut at[1], &mut b);
-                assert_same("resampler", &a, &b);
-                assert_eq!(at[0], at[1]);
-                dspr_resampler_reset(c);
-                rust.reset();
+            for (c, mut rust) in [
+                (dspr_resampler_new(N, number as u32, 0.9), Resampler::<N>::new(quality, 0.9)),
+                (dspr_resampler_new_following(N, number as u32, 0.9, 4.7), Resampler::following(quality, 0.9, 4.7)),
+            ] {
+                assert!(dspr_resampler_move_to(c, last, 1.5, 50) && !dspr_resampler_move_to(c, N, 1.0, 0));
+                rust.move_to(last, 1.5, 50);
+                assert_eq!((dspr_resampler_needs(c, last, 77), dspr_resampler_needs(c, N, 77)), (rust.needs(last, 77), 0));
+                assert_eq!(dspr_resampler_ahead(c), rust.ahead());
+                let mut sounds = [dspr_sound { samples: sound.as_ptr(), length: 200, loop_start: 0, loop_end: 0 }; N];
+                let mut looped = [Looped::once(&sound); N];
+                (sounds[last].loop_start, sounds[last].loop_end) = (30, 99);
+                (looped[last].start, looped[last].end) = (30, 99);
+                for _ in 0..2 {
+                    let (mut at, mut a, mut b) = ([[0; N]; 2], vec![[0.0f32; N]; 300], vec![[0.0f32; N]; 300]);
+                    dspr_resampler_process(c, sounds.as_ptr(), at[0].as_mut_ptr(), a.as_mut_ptr().cast(), 300);
+                    rust.process_loops(&looped, &mut at[1], &mut b);
+                    assert_same("resampler", &a, &b);
+                    assert_eq!(at[0], at[1]);
+                    dspr_resampler_reset(c);
+                    rust.reset();
+                }
+                let other = dspr_resampler_sharing(c, 2, 3.0);
+                dspr_resampler_free(c);
+                let (mut at, mut a, mut b) = ([[0; 2]; 2], vec![[0.0f32; 2]; 300], vec![[0.0f32; 2]; 300]);
+                dspr_resampler_process(other, [sounds[last]; 2].as_ptr(), at[0].as_mut_ptr(), a.as_mut_ptr().cast(), 300);
+                rust.sharing::<2>(3.0).process_loops(&[looped[last]; 2], &mut at[1], &mut b);
+                assert_same("sharing", &a, &b);
+                dspr_resampler_free(other);
             }
-            dspr_resampler_free(c);
+            let sounds = [(0, 0), (30, 99)].map(|(start, end)| dspr_sound { samples: sound.as_ptr(), length: 200, loop_start: start, loop_end: end });
+            let c_recordings = sounds.map(|sound| dspr_recording_new(&sound, 4.7));
+            let recordings = [Recording::new(&sound, 0, 0, 4.7), Recording::new(&sound, 30, 99, 4.7)];
+            let c = dspr_player_new(N, number as u32, 0.9);
+            let mut rust = Player::<N>::new(quality, 0.9);
+            assert!(dspr_player_move_to(c, last, 4.5, 50) && !dspr_player_move_to(c, N, 1.0, 0));
+            rust.move_to(last, 4.5, 50);
+            assert!(dspr_player_go_to(c, 0, 17) && !dspr_player_go_to(c, N, 1));
+            rust.go_to(0, 17);
+            let chosen: [usize; N] = std::array::from_fn(|v| (v + 1) % 2);
+            let list = chosen.map(|k| c_recordings[k].cast_const());
+            for _ in 0..2 {
+                let (mut a, mut b) = (vec![[0.0f32; N]; 900], vec![[0.0f32; N]; 900]);
+                dspr_player_process(c, list.as_ptr(), a.as_mut_ptr().cast(), 900);
+                rust.process(&chosen.map(|k| &recordings[k]), &mut b);
+                assert_same("player", &a, &b);
+                for v in 0..N {
+                    let place = dspr_player_place(c, v);
+                    assert_eq!((place, dspr_player_speed(c, v)), (rust.place(v), rust.speed(v)));
+                    let recording = &recordings[chosen[v]];
+                    assert_eq!(dspr_recording_sample_at(c_recordings[chosen[v]], place), recording.sample_at(place));
+                    assert_eq!(dspr_recording_samples(c_recordings[chosen[v]]), recording.samples());
+                }
+                let place = rust.place(0) + 12345;
+                assert!(dspr_player_go_to_place(c, last, place) && !dspr_player_go_to_place(c, N, 1));
+                rust.go_to_place(last, place);
+                assert_eq!((dspr_player_place(c, N), dspr_player_speed(c, N)), (0, 0.0));
+                for (c_recording, recording) in c_recordings.iter().zip(&recordings) {
+                    assert_eq!(dspr_player_ended(c, last, *c_recording), rust.ended(last, recording));
+                }
+            }
+            let other = dspr_player_sharing(c, 1, 2.0);
+            dspr_player_free(c);
+            let (mut a, mut b) = ([[0.0f32; 1]; 90], [[0.0f32; 1]; 90]);
+            dspr_player_process(other, &c_recordings[1].cast_const(), a.as_mut_ptr().cast(), 90);
+            rust.sharing::<1>(2.0).process(&[&recordings[1]], &mut b);
+            assert_same("sharing", &a, &b);
+            dspr_player_free(other);
+            c_recordings.into_iter().for_each(|recording| dspr_recording_free(recording));
         }
 
         let mut sums = [vec![[0.5f32; 2]; 300], vec![[0.5f32; 2]; 300]];
@@ -300,6 +348,21 @@ fn wrong_calls_do_nothing() {
         dspr_resampler_process(null_mut(), null(), at.as_mut_ptr(), frames.as_mut_ptr(), 4);
         dspr_resampler_reset(null_mut());
         dspr_resampler_free(null_mut());
+        assert!(dspr_resampler_new_following(3, 0, 1.0, 2.0).is_null() && dspr_resampler_new_following(1, 5, 1.0, 2.0).is_null());
+        assert!(dspr_resampler_sharing(null(), 1, 1.0).is_null() && dspr_player_sharing(null(), 1, 1.0).is_null());
+        assert!(dspr_player_new(3, 0, 1.0).is_null() && dspr_player_new(1, 5, 1.0).is_null() && dspr_recording_new(null(), 1.0).is_null());
+        assert!(dspr_recording_new(&dspr_sound { samples: null(), length: 1 << 28, loop_start: 0, loop_end: 0 }, 1.0).is_null());
+        assert!(!dspr_player_move_to(null_mut(), 0, 1.0, 0) && !dspr_player_go_to(null_mut(), 0, 0) && !dspr_player_ended(null(), 0, null()));
+        assert!(!dspr_player_go_to_place(null_mut(), 0, 0) && dspr_player_place(null(), 0) == 0 && dspr_player_speed(null(), 0) == 0.0);
+        assert!(dspr_recording_samples(null()) == 0 && dspr_recording_sample_at(null(), 1 << 32) == 0.0);
+        dspr_player_process(null_mut(), null(), frames.as_mut_ptr(), 4);
+        let player = dspr_player_new(1, 2, 1.0);
+        dspr_player_process(player, null(), frames.as_mut_ptr(), 4);
+        dspr_player_process(player, [null()].as_ptr(), frames.as_mut_ptr(), 4);
+        assert!(!dspr_player_ended(player, 0, null()));
+        dspr_player_free(player);
+        dspr_player_free(null_mut());
+        dspr_recording_free(null_mut());
         let resampler = dspr_resampler_new(1, 1, 1.0);
         dspr_resampler_process(resampler, null(), at.as_mut_ptr(), frames.as_mut_ptr(), 4);
         let empty = dspr_sound { samples: null(), length: 9, loop_start: 0, loop_end: 9 };
@@ -356,6 +419,16 @@ fn c_makes_one_voice_new() {
         assert!(dspr_head_reset_voice(head, 1) && !dspr_head_reset_voice(head, 2) && !dspr_head_reset_voice(null_mut(), 0));
         assert!(dspr_ears_reset_voice(ears, 1) && !dspr_ears_reset_voice(ears, 2) && !dspr_ears_reset_voice(null_mut(), 0));
         assert!(dspr_resampler_reset_voice(resampler, 1) && !dspr_resampler_reset_voice(resampler, 2) && !dspr_resampler_reset_voice(null_mut(), 0));
+        let sound = dspr_sound { samples: [0.5f32, -0.25, 0.125, 0.75].as_ptr(), length: 4, loop_start: 0, loop_end: 4 };
+        let recording = dspr_recording_new(&sound, 2.0);
+        let player = dspr_player_new(2, 2, 0.7);
+        let (mut first, mut second) = ([[0.0f32; 2]; 33], [[0.0f32; 2]; 33]);
+        dspr_player_process(player, [recording.cast_const(); 2].as_ptr(), first.as_mut_ptr().cast(), 33);
+        assert!(dspr_player_reset_voice(player, 1) && !dspr_player_reset_voice(player, 2) && !dspr_player_reset_voice(null_mut(), 0));
+        dspr_player_process(player, [recording.cast_const(); 2].as_ptr(), second.as_mut_ptr().cast(), 33);
+        assert!(first.iter().zip(&second).all(|(a, b)| a[1] == b[1]) && first.iter().zip(&second).any(|(a, b)| a[0] != b[0]));
+        dspr_player_free(player);
+        dspr_recording_free(recording);
         dspr_mixer_free(mixer);
         dspr_matrix_free(matrix);
         dspr_head_free(head);

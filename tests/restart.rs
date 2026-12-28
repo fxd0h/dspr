@@ -214,7 +214,6 @@ fn restart_resampler() {
         let mut random = Random(3);
         let sounds: Vec<Vec<f32>> = (0..N).map(|_| (0..3 * FRAMES).map(|_| random.unit()).collect()).collect();
         let sounds: [&[f32]; N] = std::array::from_fn(|v| &sounds[v][..]);
-        let speed = |voice: usize| 0.5 + 0.11 * voice as f64;
         // Makes the next outputs, from the places `at`.
         let play = |resampler: &mut Resampler<N>, at: &mut [usize; N], out: &mut [[f32; N]], plain: bool| {
             for (from, to) in pieces(out.len()) {
@@ -223,9 +222,13 @@ fn restart_resampler() {
                 at.iter_mut().zip(taken).for_each(|(at, taken)| *at += taken);
             }
         };
-        for quality in [Quality::Linear, Quality::Cubic, Quality::Good] {
+        let (one, follows) =
+            (|quality| (quality, 0.11, Resampler::<N>::new(quality, 1.0)), |quality| (quality, 0.3, Resampler::<N>::following(quality, 1.0, 4.7)));
+        for (quality, more, new) in [one(Quality::Linear), one(Quality::Cubic), one(Quality::Good), follows(Quality::Quick), follows(Quality::Good)] {
+            // Of the 16 voices that follow, 14 end above the speed 1.
+            let speed = |voice: usize| 0.5 + more * voice as f64;
             for plain in [false, true] {
-                let mut start = Resampler::<N>::new(quality, 1.0);
+                let mut start = new.clone();
                 (0..N).for_each(|voice| start.move_to(voice, speed(voice), MOVE));
                 let (mut with, mut without, mut after) = (vec![[0.0; N]; FRAMES], vec![[0.0; N]; FRAMES], vec![[0.0; N]; FRAMES - AT]);
                 let (mut one, mut at) = (start.clone(), [0; N]);
@@ -234,13 +237,65 @@ fn restart_resampler() {
                 at[v] = 0;
                 play(&mut one, &mut at, &mut with[AT..], plain);
                 play(&mut start.clone(), &mut [0; N], &mut without, plain);
-                let mut fresh = Resampler::<N>::new(quality, 1.0);
+                let mut fresh = new.clone();
                 (0..N).for_each(|voice| fresh.move_to(voice, speed(voice), 0));
                 play(&mut fresh, &mut [0; N], &mut after, !plain);
                 for other in (0..N).filter(|other| *other != v) {
                     assert_eq!(voice(&with, other), voice(&without, other), "{quality:?}, {N} voices: voice {other} was touched");
                 }
                 assert_eq!(voice(&with[AT..], v), voice(&after, v), "{quality:?}, {N} voices: voice {v} is not as new");
+            }
+        }
+    }
+    for_all_voices!(check);
+}
+
+/// A player begins again at the start of another recording, or at any place in it.
+#[test]
+fn restart_player() {
+    fn check<const N: usize>()
+    where
+        Voices: Width<N>,
+    {
+        let v = 5 % N;
+        let mut random = Random(4);
+        let mut made = |length: usize, start: usize| Recording::new(&(0..length).map(|_| random.unit()).collect::<Vec<f32>>(), start, length, 8.0);
+        let (first, second) = (made(3001, 700), made(2500, 9));
+        let before = [&first; N];
+        let mut behind = before;
+        behind[v] = &second;
+        let speed = |voice: usize| 0.5 + 0.45 * voice as f64;
+        let play = |player: &mut Player<N>, recordings: &[&Recording; N], out: &mut [[f32; N]], plain: bool| {
+            for (from, to) in pieces(out.len()) {
+                if plain {
+                    player.process_plain(recordings, &mut out[from..to]);
+                } else {
+                    player.process(recordings, &mut out[from..to]);
+                }
+            }
+        };
+        for quality in [Quality::Quick, Quality::Good] {
+            let new = Player::<N>::new(quality, 1.0);
+            for (plain, place) in [(false, 0), (true, 0), (false, 1234), (true, 1234)] {
+                let mut start = new.clone();
+                (0..N).for_each(|voice| start.move_to(voice, speed(voice), MOVE));
+                let (mut with, mut without, mut after) = (vec![[0.0; N]; FRAMES], vec![[0.0; N]; FRAMES], vec![[0.0; N]; FRAMES - AT]);
+                let mut one = start.clone();
+                play(&mut one, &before, &mut with[..AT], plain);
+                one.reset_voice(v);
+                if place > 0 {
+                    one.go_to(v, place);
+                }
+                play(&mut one, &behind, &mut with[AT..], plain);
+                play(&mut start.clone(), &before, &mut without, plain);
+                let mut fresh = new.clone();
+                (0..N).for_each(|voice| fresh.move_to(voice, speed(voice), 0));
+                fresh.go_to(v, place);
+                play(&mut fresh, &behind, &mut after, !plain);
+                for other in (0..N).filter(|other| *other != v) {
+                    assert_eq!(voice(&with, other), voice(&without, other), "{quality:?}, {N} voices: voice {other} was touched");
+                }
+                assert_eq!(voice(&with[AT..], v), voice(&after, v), "{quality:?}, {N} voices, from {place}: voice {v} is not as new");
             }
         }
     }

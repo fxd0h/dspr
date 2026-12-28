@@ -2,7 +2,7 @@
      Copyright (C) 2026 fxd0h <weimaraner@gmail.com> -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 730" width="1200" height="730" role="img" aria-labelledby="t d" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
   <title id="t">Time of a biquad, in ns for a sample of one voice</title>
-  <desc id="d">1 voice: crate biquad 1.75, Accelerate vDSP_biquad 0.69, dspr 0.97; 4 voices: Accelerate vDSP_biquadm 0.43, dspr, a buffer for each 0.35, dspr, frames 0.27; 8 voices: Accelerate vDSP_biquadm 0.40, dspr, a buffer for each 0.24, dspr, frames 0.15; 16 voices: Accelerate vDSP_biquadm 0.39, dspr, a buffer for each 0.22, dspr, frames 0.12 ns.</desc>
+  <desc id="d">1 voice: crate biquad 1.80, Accelerate vDSP_biquad 0.68, dspr 0.98; 4 voices: Accelerate vDSP_biquadm 0.42, dspr, a buffer for each 0.34, dspr, frames 0.27; 8 voices: Accelerate vDSP_biquadm 0.39, dspr, a buffer for each 0.24, dspr, frames 0.15; 16 voices: Accelerate vDSP_biquadm 0.39, dspr, a buffer for each 0.22, dspr, frames 0.12 ns.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#0b101b"/><stop offset="100%" stop-color="#111827"/></linearGradient>
     <marker id="a0" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#dbe4f0"/></marker>
@@ -10,7 +10,7 @@
   <rect width="1200" height="730" rx="16" fill="url(#bg)"/>
   <rect x="1" y="1" width="1198" height="728" rx="15" fill="none" stroke="#1e293b" stroke-width="2"/>
   <text x="44" y="54" fill="#f8fafc" font-size="26" font-weight="700">Time of a biquad, in ns for a sample of one voice</text>
-  <text x="44" y="84" fill="#a9b6c9" font-size="17">Blocks of 256 samples on one core of an Apple M5 Max. Median of 31 rounds. Shorter is better.</text>
+  <text x="44" y="84" fill="#a9b6c9" font-size="17">Blocks of 256 samples on one core of an Apple M5 Pro. Median of five runs. Shorter is better.</text>
   <path d="M 440.0 112 V 668" fill="none" stroke="#4a5b75" stroke-width="1.5"/>
   <text x="440" y="696" fill="#a9b6c9" font-size="16" text-anchor="middle">0</text>
   <path d="M 622.4 112 V 668" fill="none" stroke="#233047" stroke-width="1.5" stroke-dasharray="4 5"/>
@@ -21,42 +21,42 @@
   <text x="987.32" y="696" fill="#a9b6c9" font-size="16" text-anchor="middle">1.5</text>
   <text x="44" y="143" fill="#f8fafc" font-size="19" font-weight="700">1 voice</text>
   <text x="428" y="143" fill="#dbe4f0" font-size="16" text-anchor="end">crate biquad</text>
-  <path d="M 440 124 H 1076.0 q 4 0 4 4 V 146 q 0 4 -4 4 H 440 Z" fill="#9a7ce8"/>
-  <text x="1090" y="143" fill="#f8fafc" font-size="17" font-weight="700">1.75</text>
+  <path d="M 440 124 H 1091.3 q 4 0 4 4 V 146 q 0 4 -4 4 H 440 Z" fill="#9a7ce8"/>
+  <text x="1105.324" y="143" fill="#f8fafc" font-size="17" font-weight="700">1.80</text>
   <text x="428" y="179" fill="#dbe4f0" font-size="16" text-anchor="end">Accelerate vDSP_biquad</text>
-  <path d="M 440 160 H 686.7 q 4 0 4 4 V 182 q 0 4 -4 4 H 440 Z" fill="#338ced"/>
-  <text x="700.673" y="179" fill="#f8fafc" font-size="17" font-weight="700">0.69</text>
+  <path d="M 440 160 H 685.2 q 4 0 4 4 V 182 q 0 4 -4 4 H 440 Z" fill="#338ced"/>
+  <text x="699.213" y="179" fill="#f8fafc" font-size="17" font-weight="700">0.68</text>
   <text x="428" y="215" fill="#dbe4f0" font-size="16" text-anchor="end">dspr</text>
-  <path d="M 440 196 H 788.8 q 4 0 4 4 V 218 q 0 4 -4 4 H 440 Z" fill="#e76624"/>
-  <text x="802.839" y="215" fill="#f8fafc" font-size="17" font-weight="700">0.97</text>
+  <path d="M 440 196 H 793.9 q 4 0 4 4 V 218 q 0 4 -4 4 H 440 Z" fill="#e76624"/>
+  <text x="807.947" y="215" fill="#f8fafc" font-size="17" font-weight="700">0.98</text>
   <text x="44" y="273" fill="#f8fafc" font-size="19" font-weight="700">4 voices</text>
   <text x="428" y="273" fill="#dbe4f0" font-size="16" text-anchor="end">Accelerate vDSP_biquadm</text>
-  <path d="M 440 254 H 592.2 q 4 0 4 4 V 276 q 0 4 -4 4 H 440 Z" fill="#338ced"/>
-  <text x="606.169" y="273" fill="#f8fafc" font-size="17" font-weight="700">0.43</text>
+  <path d="M 440 254 H 588.5 q 4 0 4 4 V 276 q 0 4 -4 4 H 440 Z" fill="#338ced"/>
+  <text x="602.520" y="273" fill="#f8fafc" font-size="17" font-weight="700">0.42</text>
   <text x="428" y="309" fill="#dbe4f0" font-size="16" text-anchor="end">dspr, a buffer for each</text>
-  <path d="M 440 290 H 563.0 q 4 0 4 4 V 312 q 0 4 -4 4 H 440 Z" fill="#00a888"/>
-  <text x="576.978" y="309" fill="#f8fafc" font-size="17" font-weight="700">0.35</text>
+  <path d="M 440 290 H 561.9 q 4 0 4 4 V 312 q 0 4 -4 4 H 440 Z" fill="#00a888"/>
+  <text x="575.884" y="309" fill="#f8fafc" font-size="17" font-weight="700">0.34</text>
   <text x="428" y="345" fill="#dbe4f0" font-size="16" text-anchor="end">dspr, frames</text>
-  <path d="M 440 326 H 533.8 q 4 0 4 4 V 348 q 0 4 -4 4 H 440 Z" fill="#e76624"/>
-  <text x="547.788" y="345" fill="#f8fafc" font-size="17" font-weight="700">0.27</text>
+  <path d="M 440 326 H 534.2 q 4 0 4 4 V 348 q 0 4 -4 4 H 440 Z" fill="#e76624"/>
+  <text x="548.153" y="345" fill="#f8fafc" font-size="17" font-weight="700">0.27</text>
   <text x="44" y="403" fill="#f8fafc" font-size="19" font-weight="700">8 voices</text>
   <text x="428" y="403" fill="#dbe4f0" font-size="16" text-anchor="end">Accelerate vDSP_biquadm</text>
-  <path d="M 440 384 H 581.2 q 4 0 4 4 V 406 q 0 4 -4 4 H 440 Z" fill="#338ced"/>
-  <text x="595.222" y="403" fill="#f8fafc" font-size="17" font-weight="700">0.40</text>
+  <path d="M 440 384 H 579.0 q 4 0 4 4 V 406 q 0 4 -4 4 H 440 Z" fill="#338ced"/>
+  <text x="593.033" y="403" fill="#f8fafc" font-size="17" font-weight="700">0.39</text>
   <text x="428" y="439" fill="#dbe4f0" font-size="16" text-anchor="end">dspr, a buffer for each</text>
-  <path d="M 440 420 H 523.6 q 4 0 4 4 V 442 q 0 4 -4 4 H 440 Z" fill="#00a888"/>
-  <text x="537.571" y="439" fill="#f8fafc" font-size="17" font-weight="700">0.24</text>
+  <path d="M 440 420 H 522.5 q 4 0 4 4 V 442 q 0 4 -4 4 H 440 Z" fill="#00a888"/>
+  <text x="536.477" y="439" fill="#f8fafc" font-size="17" font-weight="700">0.24</text>
   <text x="428" y="475" fill="#dbe4f0" font-size="16" text-anchor="end">dspr, frames</text>
   <path d="M 440 456 H 491.8 q 4 0 4 4 V 478 q 0 4 -4 4 H 440 Z" fill="#e76624"/>
   <text x="505.827" y="475" fill="#f8fafc" font-size="17" font-weight="700">0.15</text>
   <text x="44" y="533" fill="#f8fafc" font-size="19" font-weight="700">16 voices</text>
   <text x="428" y="533" fill="#dbe4f0" font-size="16" text-anchor="end">Accelerate vDSP_biquadm</text>
-  <path d="M 440 514 H 579.8 q 4 0 4 4 V 536 q 0 4 -4 4 H 440 Z" fill="#338ced"/>
-  <text x="593.763" y="533" fill="#f8fafc" font-size="17" font-weight="700">0.39</text>
+  <path d="M 440 514 H 577.6 q 4 0 4 4 V 536 q 0 4 -4 4 H 440 Z" fill="#338ced"/>
+  <text x="591.573" y="533" fill="#f8fafc" font-size="17" font-weight="700">0.39</text>
   <text x="428" y="569" fill="#dbe4f0" font-size="16" text-anchor="end">dspr, a buffer for each</text>
-  <path d="M 440 550 H 515.9 q 4 0 4 4 V 572 q 0 4 -4 4 H 440 Z" fill="#00a888"/>
-  <text x="529.909" y="569" fill="#f8fafc" font-size="17" font-weight="700">0.22</text>
+  <path d="M 440 550 H 515.2 q 4 0 4 4 V 572 q 0 4 -4 4 H 440 Z" fill="#00a888"/>
+  <text x="529.179" y="569" fill="#f8fafc" font-size="17" font-weight="700">0.22</text>
   <text x="428" y="605" fill="#dbe4f0" font-size="16" text-anchor="end">dspr, frames</text>
-  <path d="M 440 586 H 480.5 q 4 0 4 4 V 608 q 0 4 -4 4 H 440 Z" fill="#e76624"/>
-  <text x="494.515" y="605" fill="#f8fafc" font-size="17" font-weight="700">0.12</text>
+  <path d="M 440 586 H 480.2 q 4 0 4 4 V 608 q 0 4 -4 4 H 440 Z" fill="#e76624"/>
+  <text x="494.150" y="605" fill="#f8fafc" font-size="17" font-weight="700">0.12</text>
 </svg>

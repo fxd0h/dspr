@@ -121,6 +121,23 @@ fn the_bits_are_the_written_ones() {
         assert_eq!(blocks[0], blocks[1]);
         played.extend(blocks[0].iter().flatten());
     }
+    let mut fast = Vec::new();
+    for (n, quality) in [Quality::Quick, Quality::Good, Quality::Fine].into_iter().enumerate() {
+        let mut resampler = Resampler::<4>::following(quality, 1.0 + n as f64, 8.0);
+        let mut player = Player::<4>::new(quality, 1.0 + n as f64);
+        for (v, speed, time) in [(1, 0.3, 4000), (2, 8.0, 5000), (3, 4.7, 0)] {
+            resampler.move_to(v, speed, time);
+            player.move_to(v, speed, time);
+        }
+        let recording = Recording::new(&voice, 5000, 5000 + 37 * n, 8.0);
+        let mut blocks = [(); 4].map(|_| vec![[0.0f32; 4]; 6000]);
+        resampler.clone().process(&[&voice; 4], &mut blocks[0]);
+        resampler.process_plain(&[&voice; 4], &mut blocks[1]);
+        player.clone().process(&[&recording; 4], &mut blocks[2]);
+        player.process_plain(&[&recording; 4], &mut blocks[3]);
+        assert!(blocks[0] == blocks[1] && blocks[2] == blocks[3]);
+        fast.extend(blocks[0].iter().chain(&blocks[2]).flatten().copied());
+    }
     let mut head = Head::<4>::new(48000.0, 0.0875);
     head.move_to(0, -0.8, 1.0, 0);
     head.move_to(1, 0.33, 0.7, 5000);
@@ -168,6 +185,7 @@ fn the_bits_are_the_written_ones() {
         ("all-pass", both(all_pass)),
         ("reverb", both(reverb)),
         ("resampler", hash(played)),
+        ("following", hash(fast)),
         ("head", hash(ears[0].iter().flatten().copied())),
         ("ears", hash(around)),
         // Both halves of each f64.
@@ -190,6 +208,7 @@ fn the_bits_are_the_written_ones() {
         ("all-pass", 0x6bd9603d9931245b),
         ("reverb", 0x85306be24905c088),
         ("resampler", 0x12565c1aadef4d03),
+        ("following", 0x3871a64df10aee15),
         ("head", 0x5c795e122c547b07),
         ("ears", 0x88c18025daa31cff),
         ("space", 0x958cd5eb4df3613c),

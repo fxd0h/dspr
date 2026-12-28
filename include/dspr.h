@@ -139,6 +139,9 @@ typedef struct {
 } dspr_sound;
 typedef struct dspr_resampler dspr_resampler;
 dspr_resampler* dspr_resampler_new(size_t voices, uint32_t quality, double speed);
+/* The filter follows the speed of each voice, up to "highest". And one more, with any number of voices, that has the tables of another. */
+dspr_resampler* dspr_resampler_new_following(size_t voices, uint32_t quality, double speed, double highest);
+dspr_resampler* dspr_resampler_sharing(const dspr_resampler* resampler, size_t voices, double speed);
 bool dspr_resampler_move_to(dspr_resampler* resampler, size_t voice, double speed, uint32_t samples);
 /* How many samples a voice will take for so many outputs, and how many it reads beyond the one that it plays. */
 size_t dspr_resampler_needs(const dspr_resampler* resampler, size_t voice, size_t outputs);
@@ -148,6 +151,29 @@ void dspr_resampler_process(dspr_resampler* resampler, const dspr_sound* sounds,
 void dspr_resampler_reset(dspr_resampler* resampler);
 bool dspr_resampler_reset_voice(dspr_resampler* resampler, size_t voice);
 void dspr_resampler_free(dspr_resampler* resampler);
+
+/* Sounds in memory with halved copies, and what plays them: a fast voice takes hardly more time than a slow one. The samples are copied. */
+typedef struct dspr_recording dspr_recording;
+dspr_recording* dspr_recording_new(const dspr_sound* sound, double highest);
+void dspr_recording_free(dspr_recording* recording);
+/* Samples in the sound and its copies together, 4 bytes each; and which sample of the sound a place is, with its part. */
+size_t dspr_recording_samples(const dspr_recording* recording);
+double dspr_recording_sample_at(const dspr_recording* recording, uint64_t place);
+typedef struct dspr_player dspr_player;
+dspr_player* dspr_player_new(size_t voices, uint32_t quality, double speed);
+dspr_player* dspr_player_sharing(const dspr_player* player, size_t voices, double speed);
+bool dspr_player_move_to(dspr_player* player, size_t voice, double speed, uint32_t samples);
+bool dspr_player_go_to(dspr_player* player, size_t voice, size_t sample);
+/* Where a voice is, in 1 / 2^32 of a sample, and how fast it goes. With both another voice starts in step, to the last bit. */
+uint64_t dspr_player_place(const dspr_player* player, size_t voice);
+double dspr_player_speed(const dspr_player* player, size_t voice);
+bool dspr_player_go_to_place(dspr_player* player, size_t voice, uint64_t place);
+/* As new, at the start; for another place call dspr_player_go_to after it. */
+bool dspr_player_reset_voice(dspr_player* player, size_t voice);
+bool dspr_player_ended(const dspr_player* player, size_t voice, const dspr_recording* recording);
+/* One recording for each voice; each goes on in it by itself. */
+void dspr_player_process(dspr_player* player, const dspr_recording* const* recordings, float* frames, size_t count);
+void dspr_player_free(dspr_player* player);
 
 /* Whole numbers of 16 and 24 bits, the latter in three bytes or in the lower part of an int32_t. "from" and "to" must not have a common part. */
 void dspr_from_i16(const int16_t* from, float* to, size_t count);

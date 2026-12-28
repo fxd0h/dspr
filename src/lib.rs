@@ -14,6 +14,7 @@
 //! | [`Delay`] | delay that may lie between two samples and may move |
 //! | [`Comb`] | feedback comb: a delay whose output goes back in |
 //! | [`Resampler`] | plays each voice at a speed of its own, which may move: another sample rate, another pitch |
+//! | [`Player`], [`Recording`] | the same for sounds that lie in memory, where a fast voice costs hardly more than a slow one |
 //! | [`AllPass`], [`Reverb`] | an all-pass with a delay, and a room made of such parts |
 //! | [`space`] | how loud a sound is over a distance, its pitch when it moves, and its side |
 //! | [`Head`], [`Ears`] | put voices around a listener with headphones: left and right, or with height, front and back too; [`EarFilters`] for more than 16 voices |
@@ -59,10 +60,12 @@
 //! # In the audio thread
 //!
 //! Processing calls and settings do not allocate, lock or wait. Only the `new` of [`Comb`], [`Delay`], [`AllPass`], [`Reverb`],
-//! [`Resampler`], [`Head`], [`Ears`], [`EarFilters`], [`Limiter`] and [`Curve`] allocates. A NaN or an infinity in the
+//! [`Resampler`], [`Recording`], [`Player`], [`Head`], [`Ears`], [`EarFilters`], [`Limiter`] and [`Curve`] allocates. A NaN or an infinity in the
 //! input stays in the memory of a filter until [`Effect::reset`].
 
-#![deny(unsafe_op_in_unsafe_fn)]
+#![deny(missing_docs, unsafe_op_in_unsafe_fn)]
+// docs.rs shows beside each part which feature it needs.
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod all_pass;
 mod biquad;
@@ -88,6 +91,7 @@ mod lanes;
 mod limiter;
 mod math;
 mod one_pole;
+mod player;
 mod ramp;
 mod resampler;
 mod reverb;
@@ -112,6 +116,7 @@ pub use head::Head;
 pub use lanes::{Voices, Width};
 pub use limiter::Limiter;
 pub use one_pole::OnePole;
+pub use player::{Player, Recording};
 pub use resampler::{Looped, Quality, Resampler};
 pub use reverb::{Reverb, ReverbSettings};
 pub use svf::Svf;

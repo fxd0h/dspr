@@ -57,6 +57,16 @@ the mean of the last L of those. The mean moves in a straight line toward a peak
 kept as two halves, one for the block of L samples that is under way and one for the block before, so the work for a sample does not grow
 with L, and rounding errors cannot pile up.
 
+## Sounds that change their speed
+
+A sound played faster than it was made holds tones that have no place in the output any more, and a filter must take them away before they fold back. `Resampler::new` has one table of
+weights, made for the fastest speed. At slower ones it takes away too much. `Resampler::following` has 16 tables for each doubling of the speed and reads between the two around it. The faster the
+voice, the longer the table: at the speed 4 it looks at four times as many samples.
+
+`Player` avoids that with copies of the sound that hold a half, a quarter and an eighth of its samples. A voice at the speed 4.7 reads the second copy at 1.175. Shortly before the speed
+reaches the next copy the two are blended, so nothing jumps there. A place is always counted in samples of the sound, and a loop goes around in those too. If the length of the loop is no
+multiple of 8, the samples of a copy lie at other places of the loop after each time around, and the voice reads between them as it does everywhere.
+
 ## Voices around the listener
 
 A measured head gives a response of a few hundred numbers for each direction and ear. To run it for each voice costs as many steps. `Ears` takes each response apart: a delay, and a
@@ -96,6 +106,9 @@ What stays open: the bits of a result that is not a number, and, outside the mod
 - The module `block`: all forms against each other and against a model that computes in whole numbers of 128 bits, in 13 floating-point modes: flush to zero,
   alternate NaN rules, and the four directions of rounding.
 - The resampler with tones: their level, all that does not belong to them, and what folds back; and against its own kernel, computed for each place.
+- The filter that follows the speed, and the player with its copies: tones at nine speeds, tones that have no place in the output, glides against the tone itself and against the
+  kernel, a new speed at every sample, and the speeds where the copy changes.
+- Loops of any length in a recording against the same loops written out, and a voice that joins another one against that one.
 - Loops against the same loop written out, and all whole numbers of 16 and 24 bits there and back.
 - The reverb's time at low and high tones, its density, its level, and the likeness of its two sides.
 - `Head` against the formulas of its paper; `Ears` for left and right, front and back, and the notch that climbs with the height; moves of all of them for clicks.

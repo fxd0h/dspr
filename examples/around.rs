@@ -7,7 +7,9 @@
 //!     cargo run --release --example around -- out.wav        with the KU 100
 //!     cargo run --release --example around -- out.wav kemar
 
-use dspr::{samples, space, Ears, Model};
+mod wav;
+
+use dspr::{space, Ears, Model};
 use std::f64::consts::{PI, TAU};
 
 const RATE: usize = 48000;
@@ -48,20 +50,5 @@ fn main() -> std::io::Result<()> {
             out.extend(sum);
         }
     }
-    let mut whole = vec![[0u8; 3]; 2 * out.len()];
-    samples::to_i24(out.as_flattened(), &mut whole);
-    let bytes = whole.as_flattened();
-    let mut file = Vec::new();
-    file.extend(b"RIFF");
-    file.extend((36 + bytes.len() as u32).to_le_bytes());
-    file.extend(b"WAVEfmt \x10\0\0\0\x01\0\x02\0");
-    file.extend((RATE as u32).to_le_bytes());
-    file.extend((RATE as u32 * 6).to_le_bytes());
-    file.extend([6, 0, 24, 0]);
-    file.extend(b"data");
-    file.extend((bytes.len() as u32).to_le_bytes());
-    file.extend(bytes);
-    std::fs::write(path, file)?;
-    println!("wrote {path}");
-    Ok(())
+    wav::write(path, &out)
 }
