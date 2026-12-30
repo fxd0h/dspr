@@ -14,7 +14,7 @@
 Sound functions in Rust that do 1, 2, 4, 8 or 16 voices in one call and give the same result to the last bit: on every machine,
 in every block size, for a voice alone or beside others. So a test can compare sound by its bits, and a replay sounds exactly like the first time.
 
-This page is for `dspr` 0.5.0. Coming from 0.1? See [what is new](#what-is-new-since-01).
+This page is for `dspr` 0.5.1. Coming from 0.1? See [what is new](#what-is-new-since-01).
 
 | | what it does |
 |---|---|
@@ -25,7 +25,7 @@ This page is for `dspr` 0.5.0. Coming from 0.1? See [what is new](#what-is-new-s
 | [`Envelope`](https://docs.rs/dspr/latest/dspr/struct.Envelope.html) | follows the level of a sound, as a meter or a compressor needs it |
 | [`Compressor`](https://docs.rs/dspr/latest/dspr/struct.Compressor.html) | turns loud parts down, with a soft knee, each voice alone or all together |
 | [`Limiter`](https://docs.rs/dspr/latest/dspr/struct.Limiter.html) | keeps every sample at or below a ceiling; it hears a peak before it lets it out |
-| [`Gain`](https://docs.rs/dspr/latest/dspr/struct.Gain.html), [`Mixer`](https://docs.rs/dspr/latest/dspr/struct.Mixer.html) | volume of each voice, and the way into a stereo sum, both moving without clicks |
+| [`Gain`](https://docs.rs/dspr/latest/dspr/struct.Gain.html), [`Mixer`](https://docs.rs/dspr/latest/dspr/type.Mixer.html) | volume of each voice, and the way into a stereo sum, both moving without clicks |
 | [`Matrix`](https://docs.rs/dspr/latest/dspr/struct.Matrix.html) | the same into 1 or any other number of outputs, with a gain for each voice in each |
 | [`Resampler`](https://docs.rs/dspr/latest/dspr/struct.Resampler.html) | plays each voice at its own speed, which may move: other sample rates, other pitches; loops |
 | [`Player`](https://docs.rs/dspr/latest/dspr/struct.Player.html), [`Recording`](https://docs.rs/dspr/latest/dspr/struct.Recording.html) | the same for sounds that lie in memory, with halved copies: above the speed 1.5 a voice costs about the same at any speed |

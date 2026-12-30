@@ -1,5 +1,9 @@
 # Changes
 
+## 0.5.1
+
+Only the documentation: the link to `Mixer` in the README opens its page. No code changed.
+
 ## 0.5.0
 
 The bits of all results of 0.4.0 stay the same.
