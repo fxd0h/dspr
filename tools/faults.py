@@ -164,6 +164,9 @@ FAULTS += [
     ("loudness.rs", "-0.691 + 10.0 * LOG10_2", "-0.69 + 10.0 * LOG10_2", ["loudness_bits_are_the_written_ones"]),
     ("loudness.rs", "self.past.iter_mut().for_each(|past| past[channel] = 0.0);", "", ["loudness_a_channel_made_new_and_a_meter_made_new"]),
     ("loudness.rs", "        self.steps.fill(0.0);\n", "", ["loudness_a_channel_made_new_and_a_meter_made_new"]),
+    ("loudness.rs", "let mut sum = V::<N>::load(&meter.sum);", "let mut sum = V::<N>::splat(0.0);", ["loudness_does_not_depend_on_where_the_blocks_are_cut", "loudness_fast_and_plain_give_the_same_bits"]),
+    ("loudness.rs", "assert!(settings.step > 0 && ", "assert!(", ["loudness_refuses_an_empty_step"]),
+    ("loudness.rs", "None => f64::NEG_INFINITY,", "None => -70.0,", ["silence_has_no_loudness"]),
 ]
 # The module `block` and its tests exist on ARM64 only. A path from `..` on is a fault in the tests' own model.
 BLOCK_FAULTS = [
