@@ -154,6 +154,20 @@ FAULTS = [
     ("c_api.rs", "[space::Fall::Inverse, space::Fall::Linear,", "[space::Fall::Linear, space::Fall::Inverse,", ["c_converts_and_places_as_rust_does"]),
     ("compressor.rs", 'assert!(voice < N, "there is no such voice");', "", ["restart_of_a_voice_that_is_not_there"]),
 ]
+FAULTS += [
+    ("loudness.rs", "let y = m1.fused(y1, m2.fused(y2, b0.fused(x, b1.fused(x1, b2.mul(x2)))));", "let y = m2.fused(y2, m1.fused(y1, b0.fused(x, b1.fused(x1, b2.mul(x2)))));", ["loudness_fast_and_plain_give_the_same_bits"]),
+    ("loudness.rs", "        sum.store(&mut meter.sum);\n", "", ["loudness_fast_and_plain_give_the_same_bits", "tech_3341_steady_tones_read_their_level"]),
+    ("loudness.rs", "fold(0.0, |e, (w, s)| e + f64::from(*w) * f64::from(*s))", "fold(0.0, |e, (_, s)| e + f64::from(*s))", ["tech_3341_five_channels_have_their_weights", "loudness_bits_are_the_written_ones"]),
+    ("loudness.rs", "let gate = all.energy / all.count as f64 * part;", "let gate = all.energy / all.count as f64 * part * 0.0;", ["tech_3341_the_gates_leave_out_the_quiet_parts", "tech_3342_the_range_of_tones"]),
+    ("loudness.rs", "match self.integrated.gated(0.1)", "match self.integrated.gated(1.0)", ["tech_3341_the_gates_leave_out_the_quiet_parts"]),
+    ("loudness.rs", "at(95) - at(10)", "at(100) - at(0)", ["loudness_is_close_to_every_block_kept_in_f64"]),
+    ("loudness.rs", "-0.691 + 10.0 * LOG10_2", "-0.69 + 10.0 * LOG10_2", ["loudness_bits_are_the_written_ones"]),
+    ("loudness.rs", "self.past.iter_mut().for_each(|past| past[channel] = 0.0);", "", ["loudness_a_channel_made_new_and_a_meter_made_new"]),
+    ("loudness.rs", "        self.steps.fill(0.0);\n", "", ["loudness_a_channel_made_new_and_a_meter_made_new"]),
+    ("loudness.rs", "let mut sum = V::<N>::load(&meter.sum);", "let mut sum = V::<N>::splat(0.0);", ["loudness_does_not_depend_on_where_the_blocks_are_cut", "loudness_fast_and_plain_give_the_same_bits"]),
+    ("loudness.rs", "assert!(settings.step > 0 && ", "assert!(", ["loudness_refuses_an_empty_step"]),
+    ("loudness.rs", "None => f64::NEG_INFINITY,", "None => -70.0,", ["silence_has_no_loudness"]),
+]
 # The module `block` and its tests exist on ARM64 only. A path from `..` on is a fault in the tests' own model.
 BLOCK_FAULTS = [
     ("biquad.rs", "self.y = add4(h, l);", "self.y = add4(h, h);", ["block_biquad", "block_biquad_is_exact", "block_biquad_impulse_response", "block_bits_are_the_written_ones"]),

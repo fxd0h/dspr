@@ -57,6 +57,7 @@ where
     let (mut filters, mut buses) = (EarFilters::new(48000.0, Model::Kemar), vec![[0.0f32; 16]; 1000]);
     let input = vec![0.5f32; 3000];
     let mut sum = vec![[0.0f32; 2]; 1000];
+    let mut loudness = Loudness::<N>::new(LoudnessSettings { step: 100, ..LoudnessSettings::BS1770_48000 }, [1.0; N]);
     let curve = Curve::lines(&[[0.0, 0.0], [1.0, 1.0]]).unwrap();
     let count = calls(|| {
         let block = frames::of::<N>(&mut sound);
@@ -127,6 +128,14 @@ where
             effect.reset();
         }
         curve.read(block.as_flattened_mut());
+        loudness.set_weight(0, 0.5);
+        loudness.measure(block);
+        loudness.measure_plain(block);
+        let mut channels = planes.chunks(777);
+        loudness.measure_planar(std::array::from_fn(|_| channels.next().unwrap()));
+        std::hint::black_box((loudness.momentary(), loudness.short_term(), loudness.integrated(), loudness.range()));
+        loudness.reset_voice(0);
+        loudness.reset();
     });
     assert_eq!(count, 0, "{N} voices");
 }

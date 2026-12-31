@@ -24,6 +24,7 @@ This page is for `dspr` 0.5.1. Coming from 0.1? See [what is new](#what-is-new-s
 | [`OnePole`](https://docs.rs/dspr/latest/dspr/struct.OnePole.html) | the simplest low-pass, also for smoothing a control value |
 | [`Envelope`](https://docs.rs/dspr/latest/dspr/struct.Envelope.html) | follows the level of a sound, as a meter or a compressor needs it |
 | [`Compressor`](https://docs.rs/dspr/latest/dspr/struct.Compressor.html) | turns loud parts down, with a soft knee, each voice alone or all together |
+| [`Loudness`](https://docs.rs/dspr/latest/dspr/struct.Loudness.html) | how loud a programme is, after ITU-R BS.1770 and EBU R 128: momentary, short-term, integrated with its gates, and range |
 | [`Limiter`](https://docs.rs/dspr/latest/dspr/struct.Limiter.html) | keeps every sample at or below a ceiling; it hears a peak before it lets it out |
 | [`Gain`](https://docs.rs/dspr/latest/dspr/struct.Gain.html), [`Mixer`](https://docs.rs/dspr/latest/dspr/type.Mixer.html) | volume of each voice, and the way into a stereo sum, both moving without clicks |
 | [`Matrix`](https://docs.rs/dspr/latest/dspr/struct.Matrix.html) | the same into 1 or any other number of outputs, with a gain for each voice in each |

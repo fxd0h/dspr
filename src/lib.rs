@@ -19,6 +19,7 @@
 //! | [`space`] | how loud a sound is over a distance, its pitch when it moves, and its side |
 //! | [`Head`], [`Ears`] | put voices around a listener with headphones: left and right, or with height, front and back too; [`EarFilters`] for more than 16 voices |
 //! | [`Compressor`], [`Limiter`] | turn loud parts down; keep every sample below a ceiling |
+//! | [`Loudness`] | how loud a programme is, after ITU-R BS.1770 and EBU R 128: momentary, short-term, integrated, range |
 //! | [`Curve`] | reads values from a drawn curve, such as volume over distance |
 //! | [`block`](https://docs.rs/dspr/latest/dspr/block/index.html) | functions for fixed blocks of 256 samples, quicker for filters of one voice; ARM64 only, with the feature `block` |
 //!
@@ -60,7 +61,7 @@
 //! # In the audio thread
 //!
 //! Processing calls and settings do not allocate, lock or wait. Only the `new` of [`Comb`], [`Delay`], [`AllPass`], [`Reverb`],
-//! [`Resampler`], [`Recording`], [`Player`], [`Head`], [`Ears`], [`EarFilters`], [`Limiter`] and [`Curve`] allocates. A NaN or an infinity in the
+//! [`Resampler`], [`Recording`], [`Player`], [`Head`], [`Ears`], [`EarFilters`], [`Limiter`], [`Loudness`] and [`Curve`] allocates. A NaN or an infinity in the
 //! input stays in the memory of a filter until [`Effect::reset`].
 
 #![deny(missing_docs, unsafe_op_in_unsafe_fn)]
@@ -89,6 +90,7 @@ mod head;
 mod kernel;
 mod lanes;
 mod limiter;
+mod loudness;
 mod math;
 mod one_pole;
 mod player;
@@ -115,6 +117,7 @@ pub use gain::{pan, Gain, Matrix, Mixer};
 pub use head::Head;
 pub use lanes::{Voices, Width};
 pub use limiter::Limiter;
+pub use loudness::{Loudness, LoudnessSettings, K_WEIGHTING_48000};
 pub use one_pole::OnePole;
 pub use player::{Player, Recording};
 pub use resampler::{Looped, Quality, Resampler};

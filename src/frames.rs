@@ -34,7 +34,13 @@ pub fn of<const N: usize>(samples: &mut [f32]) -> &mut [[f32; N]] {
 /// If a buffer ends before the last frame.
 #[inline]
 pub fn gather<const N: usize>(voices: &[&mut [f32]; N], at: usize, to: &mut [[f32; N]]) {
-    let from: [&[f32]; N] = core::array::from_fn(|v| &voices[v][at..][..to.len()]);
+    gather_from(voices, at, to);
+}
+
+/// [`gather`] from buffers of any kind, also such that may only be read.
+#[inline]
+pub(crate) fn gather_from<const N: usize, B: AsRef<[f32]>>(voices: &[B; N], at: usize, to: &mut [[f32; N]]) {
+    let from: [&[f32]; N] = core::array::from_fn(|v| &voices[v].as_ref()[at..][..to.len()]);
     let (fours, rest) = to.as_chunks_mut::<4>();
     let done = 4 * fours.len();
     for (n, four) in fours.iter_mut().enumerate() {

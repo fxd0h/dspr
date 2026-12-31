@@ -136,6 +136,8 @@ where
             effect.process(black_box(&mut block));
         });
     }
+    let (input, mut meter) = (noise::<N>(1), Loudness::<N>::new(LoudnessSettings::BS1770_48000, [1.0; N]));
+    cases.add("Loudness", N, move || meter.measure(black_box(&input)));
     let input: Vec<Vec<f32>> = (0..N).map(|v| noise::<1>(v as u32 + 1).into_iter().flatten().collect()).collect();
     let mut planes: [Vec<f32>; N] = std::array::from_fn(|v| input[v].clone());
     let mut biquad = Biquad::<N>::new(design::low_pass(RATE, 3000.0, 1.0));
