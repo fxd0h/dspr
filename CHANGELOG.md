@@ -1,5 +1,11 @@
 # Changes
 
+## Not yet released
+
+The bits of all results of 0.5.1 stay the same.
+
+- New: `Loudness`, a loudness meter after ITU-R BS.1770 and EBU R 128, for up to 16 channels side by side: momentary, short-term, integrated with its gates, and range.
+
 ## 0.5.1
 
 Only the documentation: the link to `Mixer` in the README opens its page. No code changed.
